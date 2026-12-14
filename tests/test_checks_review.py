@@ -137,3 +137,43 @@ def test_balanced_goal_uses_macro_f1_for_several_answers():
     assert "Macro F1" in CLASSIFICATION_METRICS
     balanced = next(g for g in GOALS["multiclass"] if g["value"] == "balanced")
     assert balanced["sets"]["compare.sort_metric"] == "Macro F1" and "Macro F1" in balanced["help"]
+
+
+# ---------------------------------------------------------------- ML-3: cross-fitted cut-off check
+def test_fast_grid_scores_equal_sklearn():
+    from checks import GRID, THRESHOLD_METRICS, _score_at, _scores_on_grid
+    rng = np.random.default_rng(0)
+    for n, rate in ((300, 0.3), (200, 0.03), (50, 0.5)):
+        y = (rng.random(n) < rate).astype(int)
+        p = np.clip(0.3 * y + rng.random(n) * 0.7, 0, 1).round(2)              # ties on the grid on purpose
+        for m in [m for m in THRESHOLD_METRICS if m != "auto"]:
+            fast = _scores_on_grid(m, y, p, GRID)
+            slow = np.array([_score_at(m, y, (p >= t).astype(int)) for t in GRID])
+            assert np.allclose(fast, slow, atol=1e-9), m
+
+
+def weak(seed, n=500, skill=0.0, rate=0.3):
+    r = np.random.default_rng(seed)
+    y = (r.random(n) < rate).astype(int)
+    return y, np.clip(rate + skill * (y - rate) + r.normal(0, 0.12, n), 0.01, 0.99)
+
+
+def test_crossfit_cutoff_rarely_moves_on_noise():
+    """No skill: a cut-off can still look better than 50% on the rows that chose it. The old check (re-sampling
+    those same rows) moved it in 39 of 60 seeds here; the cross-fitted check must move it in at most ~10%."""
+    from checks import choose_cutoff
+    moved = sum(choose_cutoff(*weak(seed), metric="MCC", seed=seed)["threshold"] != 0.5 for seed in range(60))
+    assert moved <= 6, moved
+
+
+def test_crossfit_cutoff_moves_when_it_helps():
+    """A rare answer (10%) the model can rank, but its chances for real cases sit around 0.3 (typical for rare
+    answers): 50% almost never says 'yes', a lower cut-off really helps. It must still move, and the move must
+    hold on fresh data from the same process."""
+    from checks import _score_at, choose_cutoff
+    results = [choose_cutoff(*weak(seed, skill=0.25, rate=0.1), metric="F1", seed=seed) for seed in range(20)]
+    assert sum(r["threshold"] < 0.5 for r in results) >= 18
+    yf, pf = weak(999, n=20000, skill=0.25, rate=0.1)
+    t = results[0]["threshold"]
+    assert _score_at("F1", yf, (pf >= t).astype(int)) > _score_at("F1", yf, (pf >= 0.5).astype(int)) + 0.1
+    assert all(r["gain_share"] is None or 0 <= r["gain_share"] <= 1 for r in results)

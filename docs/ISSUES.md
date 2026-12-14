@@ -132,12 +132,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** a never-predicted 2% class gives a low macro F1; balanced goal uses it.
 **Test:** `tests/test_checks_review.py::test_macro_f1_punishes_missing_rare_class`, `::test_balanced_goal_uses_macro_f1_for_several_answers`, `tests/test_pipeline.py::test_multiclass_macro_f1_run` (slow)
 
-### ML-3 · High · Open
+### ML-3 · High · Fixed
 **Problem:** [#8] The "beats 50% in 9 of 10 re-samples" rule re-samples the same out-of-fold rows that picked the cut-off, so it is optimistic.
 **Proof:** Review simulation (weak model, MCC): passed in 173/300 cases, beat 0.5 on fresh data in only 78 of them (45%).
 **Fix plan:** Cross-fitted check: the folds' out-of-fold predictions are split in halves; the cut-off is chosen on one half and its gain over 0.5 measured on the other, both ways, repeated over random half-splits; the cut-off moves only when it wins on held-out rows in ≥ 90% of repeats. Soften HELP 5.8 / UI wording.
 **Done when:** simulation: no-skill target moves the cut-off in ≤ ~10% of seeds; clearly imbalanced learnable target still moves.
-**Test:** `tests/test_checks_review.py::test_crossfit_cutoff_rarely_moves_on_noise`, `::test_crossfit_cutoff_moves_when_it_helps`
+**Test:** `tests/test_checks_review.py::test_crossfit_cutoff_rarely_moves_on_noise`, `::test_crossfit_cutoff_moves_when_it_helps`, `::test_fast_grid_scores_equal_sklearn`. Evidence (60 seeds, no skill, MCC): old rule moved 39/60; new ≤ 6/60. Weak real skill: new rule moves less often (23/40 vs ~92%) but every move helped on fresh data.
 
 ### ML-4 · Medium · Open
 **Problem:** [#11] 95% ranges are bootstrapped row by row, too narrow for group splits (correlated rows) and forecasts (correlated steps).

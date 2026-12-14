@@ -573,8 +573,9 @@ SECTIONS = [
         "fields": [
             {"key": "threshold.optimize", "type": "bool", "label": "Find the best cut-off", "default": True,
              "tasks": ["classification"],
-             "help": "Tries every cut-off from 1% to 99% on the training data (never the exam) and keeps the best. "
-                     "Only used for two-answer problems."},
+             "help": "Tries every cut-off from 1% to 99% on the training data (never the exam). The best one is used "
+                     "only if a cut-off chosen on half of the training rows also beats 50% on the other half, in 8 "
+                     "of 10 tries, and the model beats guessing; otherwise 50% stays. Only for two-answer problems."},
             {"key": "threshold.metric", "type": "select", "label": "What matters more?", "default": "auto",
              "tasks": ["classification"], "show_if": {"threshold.optimize": True},
              "choices": [

@@ -743,7 +743,7 @@ How it works: after the final model is built, it is re-trained on K folds of the
 - the model has real skill: in cross-validation it clearly beats the dummy model that always gives the most common answer (AUC at least 0.02 higher, and a better sort metric). A model without skill would only end up saying "yes" to everyone; the results then show a red **No real skill** warning;
 - it beats 50% by more than 0.005;
 - 50% is not itself among the near-best cut-offs (`good_range`: the cut-offs around the best one that score within 0.01 of it);
-- the gain holds up when the training rows are resampled: it must beat 50% in at least 90% of 200 resamples (`gain_share`). On small data a cut-off can win by luck. On Titanic this keeps 50%, and the test F1 is better for it.
+- choosing a cut-off also pays off on rows that did **not** choose it: the out-of-fold rows are split into random halves (keeping the share of "yes"), a cut-off is chosen on one half and must beat 50% on the other half, both ways, in at least 80% of 100 tries (`gain_share`; 80% was set by simulation: with no real skill the cut-off then moves in about 1 in 10 data sets, while a large real gain on very rare answers, like credit-card fraud, still passes). On small or weak data a cut-off can win by luck on the rows that picked it; this check sees through that. (Before v0.6 the check re-sampled the same rows that picked the cut-off, which was too optimistic.) On Titanic this keeps 50%.
 
  The **test set is never used** for this, so the test score stays honest. The cut-off is stored in `models/schema.json` and used by `evaluate.py`, `predict.py` and the API. `reports/summary.json` also shows what the test scores would have been at 50% (`test_scores_at_50pct`).
 

@@ -305,6 +305,48 @@ def _score_at(metric: str, y: np.ndarray, pred: np.ndarray) -> float:
     raise ValueError(f"unknown threshold metric '{metric}'")
 
 
+def _scores_on_grid(metric: str, y: np.ndarray, p: np.ndarray, grid: np.ndarray) -> np.ndarray:
+    """The score of every cut-off in `grid` at once (same numbers as _score_at, cut-off by cut-off), from the
+    confusion counts. Fast enough to repeat the whole search hundreds of times (ML-3)."""
+    y = np.asarray(y).astype(int)
+    order = np.sort(np.asarray(p, dtype=float))
+    pos_sorted = np.sort(np.asarray(p, dtype=float)[y == 1])
+    n, P = len(y), int(y.sum())
+    N = n - P
+    # predicted yes = p >= t
+    pred_yes = n - np.searchsorted(order, grid, side="left")
+    tp = P - np.searchsorted(pos_sorted, grid, side="left")
+    fp = pred_yes - tp
+    fn, tn = P - tp, N - fp
+    tp, fp, fn, tn = (x.astype(float) for x in (tp, fp, fn, tn))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        prec = np.where(tp + fp > 0, tp / (tp + fp), 0.0)
+        rec = np.where(P > 0, tp / max(P, 1), 0.0)
+
+        def fbeta(b):
+            d = b * b * prec + rec
+            return np.where(d > 0, (1 + b * b) * prec * rec / np.where(d > 0, d, 1), 0.0)
+        if metric == "F1":
+            return fbeta(1.0)
+        if metric == "F2":
+            return fbeta(2.0)
+        if metric == "F0.5":
+            return fbeta(0.5)
+        if metric == "Accuracy":
+            return (tp + tn) / n
+        if metric == "Balanced Accuracy":
+            spec = np.where(N > 0, tn / max(N, 1), 0.0)
+            return (rec + spec) / 2 if N and P else np.where(P, rec, spec)
+        if metric == "MCC":
+            den = np.sqrt((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn))
+            return np.where(den > 0, (tp * tn - fp * fn) / np.where(den > 0, den, 1), 0.0)
+        if metric == "Kappa":
+            po = (tp + tn) / n
+            pe = ((tp + fp) * (tp + fn) + (fn + tn) * (fp + tn)) / (n * n)
+            return np.where(pe < 1, (po - pe) / np.where(pe < 1, 1 - pe, 1), 0.0)
+    raise ValueError(f"unknown threshold metric '{metric}'")
+
+
 def resolve_threshold_metric(metric: str, sort_metric: str) -> str:
     """'auto' follows the score that picks the winner:
     Recall (missing a case is worse) -> F2, Precision (false alarms are worse) -> F0.5,
@@ -326,7 +368,7 @@ def best_threshold(y_true, proba, metric: str = "F1", grid=None, tolerance: floa
     y = np.asarray(y_true).astype(int)
     p = np.asarray(proba, dtype=float)
     grid = np.round(np.arange(0.01, 1.0, 0.01), 2) if grid is None else np.asarray(grid)
-    scores = np.array([_score_at(metric, y, (p >= t).astype(int)) for t in grid])
+    scores = _scores_on_grid(metric, y, p, grid)
     best = scores.max()
     candidates = grid[np.isclose(scores, best)]
     thr = float(candidates[np.argmin(np.abs(candidates - 0.5))])
@@ -349,10 +391,64 @@ def best_threshold(y_true, proba, metric: str = "F1", grid=None, tolerance: floa
     }
 
 
+GRID = np.round(np.arange(0.01, 1.0, 0.01), 2)
+# Choosing a cut-off must beat 50% on held-out halves in this share of tries. Set from simulations (60 seeds,
+# 500 rows): with no skill (MCC) 0.8 moves the cut-off in 6 of 60 seeds (0.9: 1), with weak real skill in 45 of 60
+# (0.9: 36); credit-card fraud (0.17% positives, a large real gain) scores 0.83. Halves have half the cases,
+# so a bar of 0.9 was too strict for rare answers.
+MIN_GAIN_SHARE = 0.8
+
+
+def crossfit_gain_share(y_true, proba, metric: str = "F1", repeats: int = 50, seed: int = 42) -> float:
+    """How often does CHOOSING a cut-off pay off on rows that did not choose it? (ML-3)
+    The out-of-fold rows are split in random halves (keeping the share of 'yes'); the best cut-off is chosen on one
+    half and scored against 50% on the other, both ways, `repeats` times. Returns the share of wins.
+    Unlike re-sampling the rows that chose the cut-off, this can't be fooled by a lucky cut-off: on data without
+    a real gain it wins about half the time, not 9 in 10."""
+    y = np.asarray(y_true).astype(int)
+    p = np.asarray(proba, dtype=float)
+    rng = np.random.RandomState(seed)
+    pos, neg = np.where(y == 1)[0], np.where(y == 0)[0]
+    wins = tries = 0
+    for _ in range(repeats):
+        a = np.concatenate([rng.permutation(pos)[: len(pos) // 2], rng.permutation(neg)[: len(neg) // 2]])
+        half = np.zeros(len(y), bool)
+        half[a] = True
+        for fit, hold in ((half, ~half), (~half, half)):
+            sc = _scores_on_grid(metric, y[fit], p[fit], GRID)
+            best = GRID[np.isclose(sc, sc.max())]
+            t = best[np.argmin(np.abs(best - 0.5))]
+            h = _scores_on_grid(metric, y[hold], p[hold], np.array([t, 0.5]))
+            wins += bool(h[0] > h[1])
+            tries += 1
+    return round(wins / tries, 3)
+
+
+def choose_cutoff(y_true, proba, metric: str = "F1", seed: int = 42) -> dict:
+    """The cut-off decision on out-of-fold chances of the TRAINING rows. The best cut-off is used only when it
+    beats 50% by more than 0.005, 50% is not itself near-best, and choosing a cut-off beats 50% on held-out
+    halves in at least MIN_GAIN_SHARE (80%) of tries (crossfit_gain_share). Returns best_threshold()'s dict plus
+    threshold (the one to use), best_found, gain_share, source."""
+    res = best_threshold(y_true, proba, metric=metric)
+    near_best = res["good_range"][0] <= 0.5 <= res["good_range"][1]
+    use, gain_share = res["score"] > res["default_score"] + 0.005 and not near_best, None
+    if use:
+        gain_share = crossfit_gain_share(y_true, proba, metric, seed=seed)
+        use = gain_share >= MIN_GAIN_SHARE
+    source = ("optimized on training data (cross-validation, checked on held-out halves)" if use
+              else "kept 50%: it scores almost as well as the best cut-off" if near_best
+              else "kept 50%: moving it did not help" if gain_share is None
+              else f"kept 50%: a cut-off chosen on half the rows beat 50% on the other half in only "
+                   f"{gain_share:.0%} of tries (needs {MIN_GAIN_SHARE:.0%})")
+    return {**res, "threshold": res["threshold"] if use else 0.5, "best_found": res["threshold"],
+            "gain_share": gain_share, "source": source}
+
+
 def threshold_gain_share(y_true, proba, threshold: float, metric: str = "F1", n: int = 200,
                          seed: int = 42) -> float:
     """Share of random resamples of the rows in which `threshold` beats the plain 50% cut-off.
-    On small data a cut-off can win by luck; 0.9 means it won in 9 of 10 resamples."""
+    Kept for reference only: the same rows chose the cut-off, so this is optimistic (ML-3); train.py uses
+    choose_cutoff() / crossfit_gain_share()."""
     y = np.asarray(y_true).astype(int)
     p = np.asarray(proba, dtype=float)
     rng = np.random.RandomState(seed)

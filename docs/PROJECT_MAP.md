@@ -23,7 +23,7 @@ Where everything lives and how the pieces talk to each other. Last checked again
                │  PyCaret setup()     (groupkfold / timeseries folds; group-aware chart hold-out)
                │  compare (+ slow-model warning) → tune top_n (time_limit) → ensemble → finalize
                │  skill_check()      winner vs the dummy model in CV (no skill: warning, cut-off stays 50%)
-               │  best_threshold() + threshold_gain_share()   out-of-fold on TRAIN rows (two-class only)
+               │  choose_cutoff()    best cut-off on out-of-fold TRAIN rows, kept only if it wins on held-out halves (crossfit_gain_share)
                ▼
             src/evaluate.py ──► reports/metrics.json, test_predictions.csv, summary.json (+ test_ci, fairness, test_drift)
                │  predict_frame()    re-join + column check + drift notes + saved cut-off
@@ -83,7 +83,7 @@ The API runs **the same three scripts**, each job in its own folder `storage/run
 |---|---|---|
 | `settings.py` | Runtime settings: defaults < `configuration.json` (or `AUTOML_CONFIG`) < `AUTOML_<KEY>` env vars; validates keys and types | `load`, `DEFAULTS`, `SettingsError` |
 | `utils.py` | Paths, params loading + validation, progress lines, shared prediction, run record | `ROOT`, `load_params`, `config_errors`, `progress`, `pycaret_module`, `load_schema`, `predict_frame`, `rejoin`, `resolved_joins`, `explain_frame`, `write_manifest`, `log_to_mlflow` |
-| `checks.py` | Safety checks and data helpers, **no PyCaret import** (fast, unit-tested) | `parse_time` (mixed formats), `read_dates` (stops above 5% unreadable), `split_data`, `sample_rows`, `find_free_text`, `leakage_report`, `best_threshold`, `threshold_gain_share`, `resolve_threshold_metric`, `feature_schema`, `check_columns`, `drift_report`, `bootstrap_ci`, `data_quality`, `group_report`, `apply_joins`, `join_errors`, `normalize_joins` |
+| `checks.py` | Safety checks and data helpers, **no PyCaret import** (fast, unit-tested) | `parse_time` (mixed formats), `read_dates` (stops above 5% unreadable), `split_data`, `sample_rows`, `find_free_text`, `leakage_report`, `best_threshold`, `choose_cutoff`, `crossfit_gain_share`, `skill_check`, `classification_scores`, `resolve_threshold_metric`, `feature_schema`, `check_columns`, `drift_report`, `bootstrap_ci`, `data_quality`, `group_report`, `apply_joins`, `join_errors`, `normalize_joins` |
 | `ingest.py` | Stage 1 | manifest, joins, cleaning, sample, free text, split, leakage check → `checks.json` |
 | `train.py` | Stage 2 | setup (+ PyCaret workarounds), compare (+ slow-model warning), tune top N, ensemble, finalize, cut-off, schema (+ joins), background rows, plots |
 | `evaluate.py` | Stage 3 | test scores, cut-off vs 50%, confidence ranges, fairness, test drift, MLflow |

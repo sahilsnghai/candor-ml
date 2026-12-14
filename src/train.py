@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from checks import best_threshold, feature_schema, resolve_threshold_metric, skill_check, threshold_gain_share
+from checks import choose_cutoff, feature_schema, resolve_threshold_metric, skill_check
 from utils import LOWER_IS_BETTER, ROOT, fail, load_params, progress, pycaret_module, resolved_joins
 
 t_start = time.time()
@@ -42,8 +42,6 @@ summary = {"task": task, "target": d["target"], "sort_metric": metric, "stages":
 SLOW_MODELS = {"knn": "K Nearest Neighbors", "rbfsvm": "SVM (radial kernel)", "gpc": "Gaussian Process",
                "mlp": "Neural network (MLP)"}
 BIG_DATA_ROWS = 50000
-# the found yes/no cut-off must beat 50% in this share of resamples before we use it
-MIN_GAIN_SHARE = 0.9
 
 
 def save_summary():
@@ -420,26 +418,13 @@ if task == "classification" and y_all.nunique() == 2:
                 m = clone(final).fit(Xs.iloc[tr], ys.iloc[tr])
                 oof.iloc[va] = m.predict_proba(Xs.iloc[va])[:, 1]
             mask = oof.notna()
-            res = best_threshold((ys[mask] == pos).values, oof[mask].values, metric=tmetric)
-            # Only move away from 0.5 when it clearly helps AND the gain holds up when the rows are
-            # resampled. On small data a cut-off can win by luck and then lose on the test set.
-            # Also keep 50% when it is itself among the near-best cut-offs (good_range).
-            yt_, pt_ = (ys[mask] == pos).values, oof[mask].values
-            gain_share = None
-            near_best = res["good_range"][0] <= 0.5 <= res["good_range"][1]
-            use = res["score"] > res["default_score"] + 0.005 and not near_best
-            if use:
-                gain_share = threshold_gain_share(yt_, pt_, res["threshold"], tmetric, seed=b["random_state"])
-                use = gain_share >= MIN_GAIN_SHARE
-            schema["threshold"] = res["threshold"] if use else 0.5
-            source = ("optimized on training data (cross-validation)" if use
-                      else "kept 50%: it scores almost as well as the best cut-off" if near_best
-                      else "kept 50%: moving it did not help" if gain_share is None
-                      else f"kept 50%: the gain was not reliable (won in {gain_share:.0%} of resamples)")
-            summary["threshold"] = {**res, "threshold": schema["threshold"], "best_found": res["threshold"],
-                                    "source": source, "gain_share": gain_share, "rows_used": int(mask.sum())}
-            print(f"  {tmetric} at 0.50 = {res['default_score']}, at {res['threshold']:.2f} = {res['score']}"
-                  f" (good range {res['good_range']}, won in {gain_share} of resamples)"
+            # Only move away from 0.5 when it clearly helps AND choosing a cut-off also wins on rows that did not
+            # choose it (cross-fitted, ML-3). On small or weak data a cut-off can win by luck, then lose on the test.
+            res = choose_cutoff((ys[mask] == pos).values, oof[mask].values, metric=tmetric, seed=b["random_state"])
+            schema["threshold"] = res["threshold"]
+            summary["threshold"] = {**res, "rows_used": int(mask.sum())}
+            print(f"  {tmetric} at 0.50 = {res['default_score']}, at {res['best_found']:.2f} = {res['score']}"
+                  f" (good range {res['good_range']}, won on held-out halves in {res['gain_share']} of tries)"
                   f"  -> using {schema['threshold']}", flush=True)
         except Exception as e:  # never fail a whole run over the cut-off
             print(f"  threshold search skipped: {str(e).splitlines()[0]}", flush=True)

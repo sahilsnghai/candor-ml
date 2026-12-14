@@ -277,7 +277,7 @@ A yes/no model gives a chance, for example "23% fraud". Normally "yes" means 50%
 | What matters more? (`threshold.metric`) | auto | F1 = balanced; F2 = missing a real case is worse; F0.5 = a false alarm is worse; MCC / Balanced accuracy for very rare answers |
 | Or set it yourself (`threshold.value`) | none | e.g. 0.3 |
 
-The cut-off only moves away from 50% when it **clearly and reliably** helps: it must beat 50% in at least 9 of 10 re-samples of the data. On small data it often stays at 50%, which is correct.
+The cut-off only moves away from 50% when it helps on rows that did not choose it: the training rows are split in two halves many times, a cut-off is picked on one half and must beat 50% on the other half in at least 8 of 10 tries. This makes it a careful check, not a guarantee: it can still keep 50% when a small gain is real, and the exam score is the final word. On small or weak data it often stays at 50%, which is correct.
 
 It never moves for a model that doesn't beat guessing. Every run also scores a "dummy" model that always gives the most common answer. If your model isn't clearly better than that in cross-validation, the results show a red **No real skill** warning and the cut-off stays at 50%: moving it would only make the model say "yes" to everyone, which can look like a fair F1 while it tells nobody apart. After the exam you also get a warning when the exam's AUC range includes 0.5 (a coin flip) or when the model says "yes" to more than 95% of the rows.
 

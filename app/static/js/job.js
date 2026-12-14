@@ -254,7 +254,7 @@ async function renderResults(job) {
   if (th && sm.threshold_used != null) {
     const d50 = sm.test_scores_at_50pct;
     checks += `<div class="callout info">🎚 <b>Yes/no cut-off: ${pct(sm.threshold_used, 0)}</b> (${esc(th.source)}${th.metric ? `, judged by ${esc(th.metric)}` : ""}). The model says “${esc(posLabel)}” when it is at least ${pct(sm.threshold_used, 0)} sure.
-      ${th.good_range && sm.threshold_used !== 0.5 ? `<br>Cut-offs from ${pct(th.good_range[0], 0)} to ${pct(th.good_range[1], 0)} scored almost the same${th.gain_share != null ? `, and the gain over 50% held up in ${pct(th.gain_share, 0)} of resamples` : ""}.` : ""}
+      ${th.good_range && sm.threshold_used !== 0.5 ? `<br>Cut-offs from ${pct(th.good_range[0], 0)} to ${pct(th.good_range[1], 0)} scored almost the same${th.gain_share != null ? `, and a cut-off chosen on half of the training rows beat 50% on the other half in ${pct(th.gain_share, 0)} of tries` : ""}.` : ""}
       ${d50 ? `<br>With the usual 50% cut-off the exam would have shown precision ${pct(d50.precision, 0)}, recall ${pct(d50.recall, 0)}, F1 ${fmt(d50.f1)} — now precision ${pct(ts.precision, 0)}, recall ${pct(ts.recall, 0)}, F1 ${fmt(ts.f1)}.` : ""}
       <div class="small muted">${esc(help.threshold)}</div></div>`;
   }
