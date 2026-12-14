@@ -42,6 +42,10 @@ def test_benchmark(name, tmp_path):
     out = run_pipeline(tmp_path / name, csv, overrides)
     m = out["metrics"]
     print(name, m, "cut-off", out["summary"].get("threshold_used"))
+    if os.environ.get("AUTOML_BENCH_OUT"):   # collect the numbers (old vs new in the CHANGELOG)
+        import json
+        with open(os.environ["AUTOML_BENCH_OUT"], "a") as f:
+            f.write(json.dumps({"name": name, **m, "cutoff": out["summary"].get("threshold_used")}) + "\n")
     for k, floor in floors.items():
         assert m[k] >= floor, f"{name}: {k} {m[k]} fell below {floor}"
     assert out["summary"]["data_checks"]["suspicious_columns"] == []
