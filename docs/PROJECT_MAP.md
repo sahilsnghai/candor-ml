@@ -22,6 +22,7 @@ Where everything lives and how the pieces talk to each other. Last checked again
                │               reports/model_comparison.csv, best_model.json, summary.json, plots/
                │  PyCaret setup()     (groupkfold / timeseries folds; group-aware chart hold-out)
                │  compare (+ slow-model warning) → tune top_n (time_limit) → ensemble → finalize
+               │  skill_check()      winner vs the dummy model in CV (no skill: warning, cut-off stays 50%)
                │  best_threshold() + threshold_gain_share()   out-of-fold on TRAIN rows (two-class only)
                ▼
             src/evaluate.py ──► reports/metrics.json, test_predictions.csv, summary.json (+ test_ci, fairness, test_drift)
@@ -153,7 +154,7 @@ The API runs **the same three scripts**, each job in its own folder `storage/run
 | `runs/<job>/log.txt`, `runs/<job>/.exit_<stage>` | stage process → JobManager (`_watch`) | the stage appends its output to log.txt and writes its exit code to `.exit_<stage>`; a restarted server adopts a still-running stage from these |
 | `data/processed/checks.json` | ingest → train (copied into `summary.json.data_checks`) | PyCaret: `{split, split_notes (also join / sample / free-text notes), leakage[], suspicious_columns, dropped_columns, free_text[], free_text_action, text_features[]}`. Forecast: `{task, split: time, freq, horizon, series, past_covariates, rows, train_end, split_notes, warnings[]}` |
 | `models/schema.json` | train → evaluate, predict, API, zip bundle | PyCaret: `{task, target, joins:[{path (absolute), on, ...}], dayfirst, features:[{name, kind, missing_share, min?, max?, median?, p01?, p99?, n_values?, values?}], threshold, positive_label?}`. Forecast: `{task: forecast, target, time_column, id_column (str or list), covariates, past_covariates, freq, horizon, joins, dayfirst}` |
-| `reports/summary.json` | train + evaluate → API/UI | winner (+ `changed_by_tuning`), stages (CV scores), fairness[], tuning[] (before/after/kept per model), notes, warnings, data_checks, threshold (+ good_range, gain_share), test_ci, threshold_used, test_scores_at_50pct, test_drift, class facts; forecasts: forecast{horizon, freq, series, models, covariates, backtest_windows}, baseline_mae, interval |
+| `reports/summary.json` | train + evaluate → API/UI | winner (+ `changed_by_tuning`), skill {beats_dummy, dummy CV scores} + skill_warnings (ML-1), exam_warnings (test rows), stages (CV scores), fairness[], tuning[] (before/after/kept per model), notes, warnings, data_checks, threshold (+ good_range, gain_share), test_ci, threshold_used, test_scores_at_50pct, test_drift, class facts; forecasts: forecast{horizon, freq, series, models, covariates, backtest_windows}, baseline_mae, interval |
 | `data/processed/test_groups.csv` | ingest → evaluate | the `sensitive_columns` of the test rows, same row order as `test.csv` (kept even when they are in `drop_columns`) |
 | `models/background.csv` | train → `utils.explain_frame` | up to 100 training rows (features only) that reasons compare against |
 | `models/forecaster/` | forecast train → evaluate, predict, zip | AutoGluon `TimeSeriesPredictor` directory (needs `forecast_models.py` importable when TimesFM 3 is in it) |

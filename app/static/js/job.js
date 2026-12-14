@@ -238,6 +238,9 @@ async function renderResults(job) {
       ${dropped ? "were removed before training." : `predict${dc.suspicious_columns.length === 1 ? "s" : ""} the answer almost perfectly on ${dc.suspicious_columns.length === 1 ? "its" : "their"} own. ${esc(help.leakage)} <b>Until then, don't trust these scores.</b>`}</div>`;
   }
   (dc.split_notes || []).forEach((n) => (checks += `<div class="callout info">ℹ️ ${esc(n)}</div>`));
+  // ML-1: no better than guessing (training rows: shown even while the exam is hidden; exam: after unlock)
+  (sm.skill_warnings || []).forEach((w) => (checks += `<div class="callout bad"><b>⚠ No real skill:</b> ${esc(w)}</div>`));
+  (sm.exam_warnings || []).forEach((w) => (checks += `<div class="callout bad">⚠ ${esc(w)}</div>`));
   (sm.warnings || []).forEach((w) => (checks += `<div class="callout warn">⏱ ${esc(w)}</div>`));
   if ((sm.test_drift || []).length) {
     checks += `<div class="callout warn"><b>The exam rows look different from the training rows:</b><ul>${sm.test_drift.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>

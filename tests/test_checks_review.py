@@ -95,3 +95,23 @@ def test_time_split_with_one_date_only_is_refused():
     df = pd.DataFrame({"day": ["2024-01-01"] * 20, "y": [0, 1] * 10})
     with pytest.raises(ValueError, match="at least 2 different"):
         split_data(df, "y", "classification", method="time", time_column="day")
+
+
+# ---------------------------------------------------------------- ML-1: a model with no skill is flagged
+def test_skill_warnings():
+    from checks import exam_skill_warnings, skill_check
+    dummy = {"AUC": 0.5, "F1": 0.0, "Accuracy": 0.7}
+    weak = skill_check("classification", {"AUC": 0.51, "F1": 0.31, "Accuracy": 0.69}, dummy, "F1")
+    assert not weak["beats_dummy"] and "guess" in weak["warning"] and "0.51" in weak["warning"]
+    good = skill_check("classification", {"AUC": 0.81, "F1": 0.6, "Accuracy": 0.8}, dummy, "F1")
+    assert good["beats_dummy"] and good["warning"] is None
+    # accuracy as the score on imbalanced data: 0.70 vs 0.70 is no skill even with AUC 0.6
+    assert not skill_check("classification", {"AUC": 0.6, "Accuracy": 0.705}, dummy, "Accuracy")["beats_dummy"]
+    reg = skill_check("regression", {"R2": 0.005, "MAE": 9.9}, {"R2": -0.001, "MAE": 10.0}, "MAE")
+    assert not reg["beats_dummy"]
+    assert skill_check("regression", {"R2": 0.4, "MAE": 7.0}, {"R2": 0.0, "MAE": 10.0}, "MAE")["beats_dummy"]
+    assert skill_check("classification", {"AUC": 0.8}, None, "AUC")["beats_dummy"]     # no dummy score: no claim
+    w = exam_skill_warnings(auc_ci=(0.47, 0.58), share_flagged=0.99, actual_rate=0.3, positive="yes")
+    assert len(w) == 2 and "0.5" in w[0] and "99%" in w[1]
+    assert exam_skill_warnings(auc_ci=(0.7, 0.8), share_flagged=0.35, actual_rate=0.3, positive="yes") == []
+    assert exam_skill_warnings(auc_ci=None, share_flagged=0.97, actual_rate=0.96, positive="yes") == []   # really 96% yes

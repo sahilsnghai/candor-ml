@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from checks import best_threshold, feature_schema, resolve_threshold_metric, threshold_gain_share
+from checks import best_threshold, feature_schema, resolve_threshold_metric, skill_check, threshold_gain_share
 from utils import LOWER_IS_BETTER, ROOT, fail, load_params, progress, pycaret_module, resolved_joins
 
 t_start = time.time()
@@ -217,6 +217,17 @@ if not rows:
 
 lb = pd.DataFrame(rows).set_index("id").sort_values(metric, ascending=ascending)
 print(lb.to_string(), flush=True)
+# ML-1: always score the dummy model (the most common answer / the average) with the same folds, so we can tell
+# whether the winner learned anything. Shown in the race only if it was chosen.
+dummy_cv = None
+if "dummy" in lb.index:
+    dummy_cv = {k: v for k, v in lb.loc["dummy"].items() if k not in ("Model", "TT (Sec)")}
+elif "dummy" in catalog.index:
+    try:
+        pc.create_model("dummy", verbose=False)
+        dummy_cv = cv_mean(pc.pull())
+    except Exception as e:   # never fail a run over the check
+        print(f"  note: could not score the dummy model: {str(e).splitlines()[0]}", flush=True)
 n_select = max(1, ens.get("top_n", 3)) if ens.get("method") in ("blend", "stack") else 1
 top = [trained[m] for m in lb.index[:n_select]]
 best, best_id = top[0], lb.index[0]
@@ -332,6 +343,15 @@ if method and method != "none":
         save_summary()
         print(grid.loc[["Mean", "Std"]].to_string(), flush=True)
 
+# ---------------------------------------------------------------- skill check (ML-1)
+final_cv = next((summary["stages"][st] for st in ("ensemble", "tune", "compare") if summary["stages"].get(st)), {})
+skill = skill_check(task, final_cv, dummy_cv, metric)
+summary["skill"] = {"beats_dummy": skill["beats_dummy"], "dummy": skill["dummy"]}
+summary["skill_warnings"] = [skill["warning"]] if skill["warning"] else []
+if skill["warning"]:
+    print(f"  WARNING: {skill['warning']}", flush=True)
+save_summary()
+
 # ---------------------------------------------------------------- 5. finalize
 progress(88, "Retraining final model on all training data")
 final = pc.finalize_model(best)
@@ -361,6 +381,12 @@ if task == "classification" and y_all.nunique() == 2:
         schema["threshold"] = float(thr_cfg["value"])
         summary["threshold"] = {"threshold": schema["threshold"], "source": "fixed by you (threshold.value)"}
         print(f"\nUsing your yes/no cut-off: {schema['threshold']}", flush=True)
+    elif thr_cfg.get("optimize", True) and not skill["beats_dummy"]:
+        # moving the cut-off of a model without skill just makes it say "yes" to (almost) everyone (ML-1)
+        schema["threshold"] = 0.5
+        summary["threshold"] = {"threshold": 0.5, "source": "kept 50%: the model does not beat guessing "
+                                                            "(see the warning), so moving the cut-off can't help"}
+        print("\nKeeping the 50% cut-off: the model does not beat the dummy model", flush=True)
     elif thr_cfg.get("optimize", True) and hasattr(final, "predict_proba"):
         progress(89, "Finding the best yes/no cut-off")
         print("\n=== THRESHOLD ===", flush=True)

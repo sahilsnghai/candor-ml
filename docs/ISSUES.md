@@ -118,7 +118,7 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 
 ### ML honesty
 
-### ML-1 · High · Open
+### ML-1 · High · Fixed
 **Problem:** [#7] A no-skill model is shown as fine: a dummy model (AUC 0.50) had its cut-off moved to 0.38, said "yes" to everyone, scored F1 0.56 with no warning.
 **Proof:** Review: test `{'f1': 0.5565, 'auc': 0.5}`, threshold source "optimized on training data".
 **Fix plan:** Train always scores the dummy model in CV (shown in the race only if selected). Red warnings when the winner does not clearly beat the dummy in CV, when the AUC range includes 0.5, or when the model says "yes" to more than 95% of rows. The cut-off stays at 0.5 for a model that does not beat the dummy.

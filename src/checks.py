@@ -365,6 +365,58 @@ def threshold_gain_share(y_true, proba, threshold: float, metric: str = "F1", n:
 
 
 # =====================================================================
+# Skill: does the model beat guessing? (ML-1)
+# =====================================================================
+LOWER_BETTER = {"MAE", "MSE", "RMSE", "RMSLE", "MAPE"}
+SKILL_MARGIN = 0.02
+
+
+def skill_check(task: str, winner: dict, dummy: dict, sort_metric: str) -> dict:
+    """Compares the winner's cross-validation scores (training rows) with those of the dummy model: one that always
+    gives the most common answer (classification) or the average (regression). A model that doesn't clearly beat
+    it has learned nothing useful, however good its F1 or accuracy looks.
+    Returns {beats_dummy, dummy, warning}."""
+    if not dummy:
+        return {"beats_dummy": True, "dummy": None, "warning": None}
+    reasons = []
+    if task == "classification" and winner.get("AUC") is not None and dummy.get("AUC") is not None:
+        if winner["AUC"] < max(dummy["AUC"], 0.5) + SKILL_MARGIN:
+            reasons.append(f"AUC {winner['AUC']:.2f} vs {max(dummy['AUC'], 0.5):.2f}")
+    if task == "regression" and winner.get("R2") is not None and dummy.get("R2") is not None:
+        if winner["R2"] < max(dummy["R2"], 0.0) + SKILL_MARGIN:
+            reasons.append(f"R2 {winner['R2']:.3f} vs {dummy['R2']:.3f}")
+    a, b = winner.get(sort_metric), dummy.get(sort_metric)
+    if a is not None and b is not None and not reasons:
+        worse = a > b * (1 - SKILL_MARGIN) if sort_metric in LOWER_BETTER else a < b + SKILL_MARGIN / 2
+        if worse:
+            reasons.append(f"{sort_metric} {a:g} vs {b:g}")
+    if not reasons:
+        return {"beats_dummy": True, "dummy": dummy, "warning": None}
+    what = "always gives the most common answer" if task == "classification" else "always predicts the average"
+    return {"beats_dummy": False, "dummy": dummy, "warning": (
+        f"The best model does not clearly beat a 'model' that {what} (cross-validation on the training rows: "
+        f"{'; '.join(reasons)}). Its answers are close to a guess, however good other scores look. Check that the "
+        "columns can really tell the answers apart, that the target column is right, and that there are enough "
+        "rows. Don't use this model for decisions." + (" The yes/no cut-off was kept at 50%."
+                                                       if task == "classification" else ""))}
+
+
+def exam_skill_warnings(auc_ci=None, share_flagged: float = None, actual_rate: float = None,
+                        positive: str = "yes") -> list:
+    """Warnings from the final exam (two-class): the AUC range includes 0.5 (could be a coin flip), or the model
+    says the positive answer for almost every row (an 'everyone is yes' model can still show a fair F1)."""
+    out = []
+    if auc_ci and auc_ci[0] <= 0.5:
+        out.append(f"The exam AUC could be as low as {auc_ci[0]:.2f} (95% range {auc_ci[0]:.2f} to {auc_ci[1]:.2f}), "
+                   "which includes 0.5 = a coin flip. The exam can't show that this model is better than guessing.")
+    if share_flagged is not None and share_flagged > 0.95 and (actual_rate is None or actual_rate < 0.9):
+        out.append(f"The model says '{positive}' for {share_flagged:.0%} of the exam rows, while only "
+                   f"{actual_rate:.0%} really are. It barely tells rows apart; precision and F1 then mostly reflect "
+                   f"how common '{positive}' is.")
+    return out
+
+
+# =====================================================================
 # Column schema (checked at predict time)
 # =====================================================================
 MAX_CATEGORIES = 50   # text columns with more values than this are not checked for new values

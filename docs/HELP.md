@@ -279,6 +279,8 @@ A yes/no model gives a chance, for example "23% fraud". Normally "yes" means 50%
 
 The cut-off only moves away from 50% when it **clearly and reliably** helps: it must beat 50% in at least 9 of 10 re-samples of the data. On small data it often stays at 50%, which is correct.
 
+It never moves for a model that doesn't beat guessing. Every run also scores a "dummy" model that always gives the most common answer. If your model isn't clearly better than that in cross-validation, the results show a red **No real skill** warning and the cut-off stays at 50%: moving it would only make the model say "yes" to everyone, which can look like a fair F1 while it tells nobody apart. After the exam you also get a warning when the exam's AUC range includes 0.5 (a coin flip) or when the model says "yes" to more than 95% of the rows.
+
 **Example.** Credit-card fraud is 0.17% of payments. With the default 50% cut-off, one run raised 93 false alarms in every 100 alarms. The tool chose a cut-off of 11%: now 83% of alarms are real fraud, and 73% of all fraud is caught.
 
 ### 5.9 Forecast settings

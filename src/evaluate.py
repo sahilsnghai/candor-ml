@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 from sklearn import metrics
 
-from checks import bootstrap_ci, drift_report, group_report
+from checks import bootstrap_ci, drift_report, exam_skill_warnings, group_report
 from utils import (ROOT, exam_print, load_params, load_schema, log_to_mlflow, predict_frame, pycaret_module, progress,
                    start_exam_log)
 
@@ -105,6 +105,12 @@ summary["test_drift"] = drift_report(X, schema["features"]) if schema else []
 progress(98, "Working out how sure we can be of the scores")
 n_boot = 500 if len(test) <= 20000 else 200
 summary["test_ci"] = {k: bootstrap_ci(fn, yt, yp, n=n_boot) for k, fn in score_fns.items()}
+summary["exam_warnings"] = []
+if task == "classification" and avg == "binary" and proba is not None:
+    # ML-1: could the exam score be a coin flip? does the model flag almost everyone?
+    summary["test_ci"]["auc"] = bootstrap_ci(metrics.roc_auc_score, yt, proba[:, 1], n=n_boot)
+    summary["exam_warnings"] += exam_skill_warnings(summary["test_ci"]["auc"], float(yp.mean()), float(yt.mean()),
+                                                    str(pos))
 if task == "classification":
     summary["threshold_used"] = threshold if avg == "binary" else None
     if at_default:

@@ -739,6 +739,7 @@ threshold:
 ```
 
 How it works: after the final model is built, it is re-trained on K folds of the **training** rows to get an honest out-of-fold chance for every training row. Every cut-off from 0.01 to 0.99 is tried. The best one by `metric` is used only if **all** of these hold, otherwise 50% stays:
+- the model has real skill: in cross-validation it clearly beats the dummy model that always gives the most common answer (AUC at least 0.02 higher, and a better sort metric). A model without skill would only end up saying "yes" to everyone; the results then show a red **No real skill** warning;
 - it beats 50% by more than 0.005;
 - 50% is not itself among the near-best cut-offs (`good_range`: the cut-offs around the best one that score within 0.01 of it);
 - the gain holds up when the training rows are resampled: it must beat 50% in at least 90% of 200 resamples (`gain_share`). On small data a cut-off can win by luck. On Titanic this keeps 50%, and the test F1 is better for it.

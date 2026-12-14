@@ -189,3 +189,22 @@ def test_shap_reasons_for_tree_model_and_fallback(tmp_path):
     assert cols <= {"tenure", "monthly", "contract"}
     agree = sum(a[0]["column"] == b[0]["column"] for a, b in zip(sh.attrs["reasons"], sw.attrs["reasons"]))
     assert agree >= 18      # the two methods mostly agree on the strongest reason
+
+
+def test_no_skill_model_is_flagged_and_keeps_half(tmp_path):
+    """ML-1: the target is pure noise. The run must say so loudly and keep the 50% cut-off, instead of moving it
+    so that the model says 'yes' to everyone and looks fine."""
+    df = churn_like(800, seed=3)
+    df["churn"] = np.random.default_rng(7).choice(["yes", "no"], len(df), p=[0.35, 0.65])
+    csv = tmp_path / "noise.csv"
+    df.to_csv(csv, index=False)
+    out = run_pipeline(tmp_path / "run", csv, {"data": {"target": "churn", "drop_columns": ["customer_id"]},
+                                               "compare": {"models": ["lr", "dt"], "fold": 3},
+                                               "tune": {"enabled": False}, "reports": {"plots": []}})
+    s = out["summary"]
+    assert s["skill"]["beats_dummy"] is False and s["skill"]["dummy"]["AUC"] == 0.5
+    assert any("guess" in w for w in s["skill_warnings"])
+    assert out["schema"]["threshold"] == 0.5 and "does not beat" in s["threshold"]["source"]
+    board = pd.read_csv(tmp_path / "run/reports/model_comparison.csv")
+    assert "dummy" not in set(board["id"])                     # scored, but not in the race unless chosen
+    assert "exam_warnings" in s["exam_keys"]
