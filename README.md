@@ -1280,10 +1280,11 @@ All endpoints are under `/api`. Full schemas and a "Try it out" button are at `/
 | `POST` | `/api/jobs/{job_id}/reproduce` | Run it again with the same data and settings; the new run's results include `reproduction` (same data / code / versions, scores match) |
 | `GET` | `/api/me` | Who is logged in (name, role) and whether login is on |
 | `GET` | `/api/registry` | Models in use: name, version in use, history, number of predictions |
-| `POST` | `/api/registry/{name}/promote` | Put a completed run in use under `name` (`{"job_id", "note"}`); the previous version is archived |
-| `POST` | `/api/registry/{name}/retire` | Stop using `name` (the person who put it in use, or an admin) |
+| `POST` | `/api/registry/{name}/promote` | Put a completed run in use under `name` (`{"job_id", "note"}`); the previous version is archived. The first person to use a name owns it; after that only the owner or an admin may promote |
+| `POST` | `/api/registry/{name}/retire` | Stop using `name` (its owner or an admin) |
+| `POST` / `DELETE` | `/api/registry/{name}/feedback-key` | Create (shown once) or revoke the key an app sends as `X-Feedback-Key` with outcomes (owner or admin) |
 | `POST` | `/api/models/{name}/predict-rows` | Predict with the model in use; every row gets a `prediction_id` |
-| `POST` | `/api/models/{name}/feedback` | `{"outcomes": [{"prediction_id", "actual"}]}`: what really happened |
+| `POST` | `/api/models/{name}/feedback` | `{"outcomes": [{"prediction_id", "actual"}]}`: what really happened. Only from the owner, an admin, or with the name's `X-Feedback-Key` |
 | `GET` | `/api/models/{name}/monitor?days=30` | Per day: volume, confidence, drift share, real-life scores; vs the exam; warnings |
 | `GET` | `/api/jobs` | All runs, newest first |
 | `GET` | `/api/jobs/{job_id}` | Status, `progress` (0–100), `stage`, `message`, live leaderboard, and results when done |
@@ -1495,12 +1496,15 @@ Put a finished run in use under a stable name (results page → **⭐ Put in use
 ```bash
 curl -X POST localhost:8000/api/registry/churn/promote -H "Content-Type: application/json" -d '{"job_id": "job_...", "note": "March data"}'
 curl -X POST localhost:8000/api/models/churn/predict-rows -H "Content-Type: application/json" -d '{"rows": [{"tenure": 2, "monthly": 95, "contract": "month"}]}'
-# -> each prediction has a prediction_id. Later, send what really happened:
-curl -X POST localhost:8000/api/models/churn/feedback -H "Content-Type: application/json" -d '{"outcomes": [{"prediction_id": "...", "actual": "yes"}]}'
+# -> each prediction has a prediction_id. Later, send what really happened (as the owner, or with the feedback key):
+curl -X POST localhost:8000/api/registry/churn/feedback-key      # once: {"feedback_key": "fb_..."}, shown only now
+curl -X POST localhost:8000/api/models/churn/feedback -H "Content-Type: application/json" -H "X-Feedback-Key: fb_..." -d '{"outcomes": [{"prediction_id": "...", "actual": "yes"}]}'
 curl localhost:8000/api/models/churn/monitor        # per day: volume, confidence, drift share, real-life scores vs the exam
 ```
 
 The **Models in use** page shows each name, the version in use, live quality next to the exam score, daily numbers and the history, with **Use this again** for a roll-back and **Stop using**. Warnings appear when real-life quality is clearly worse than the exam (at least 30 outcomes), when more than 20% of predictions had drift warnings, or when no outcomes have come back yet. A run that is in use can't be deleted, and a run with a hidden exam score must be revealed before it can be put in use.
+
+**Who may change a name.** A name belongs to the person who first put it in use (shown as *Owner*). Only the owner or an admin can put a new version in use under it, roll back, stop it, or send real outcomes; everyone else gets a clear refusal, so nobody can replace your model or feed it fake outcomes. An app that sends outcomes for you uses the name's **feedback key** (Models in use page → *Create key*), which you can replace or revoke at any time.
 
 ### 14.10 Separate model server (heavy traffic)
 

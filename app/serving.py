@@ -36,14 +36,35 @@ class Registry:
                          ts REAL, day TEXT, row TEXT, prediction TEXT, score REAL, drift INTEGER,
                          actual TEXT, actual_at REAL)""")
             c.execute("CREATE INDEX IF NOT EXISTS predictions_name_day ON predictions(name, day)")
+            # a name belongs to the person who first put it in use (SEC-2); names from before this table
+            # existed get the person who promoted their version 1
+            c.execute("CREATE TABLE IF NOT EXISTS registry_owner (name TEXT PRIMARY KEY, owner TEXT, since TEXT)")
+            c.execute("""INSERT OR IGNORE INTO registry_owner SELECT name, promoted_by, promoted_at FROM registry r
+                         WHERE version = (SELECT MIN(version) FROM registry WHERE name = r.name)""")
+            # optional key per name, so an app can send outcomes without the owner's own token
+            c.execute("CREATE TABLE IF NOT EXISTS feedback_keys (name TEXT PRIMARY KEY, key_sha256 TEXT, "
+                      "created_by TEXT, created_at TEXT)")
 
     def _conn(self):
         return sqlite3.connect(self.db, timeout=30, isolation_level=None)
 
     # ------------------------------------------------------------ registry
-    def promote(self, name: str, job_id: str, user: str, note: str = None) -> dict:
+    def owner(self, name: str):
+        with self._conn() as c:
+            r = c.execute("SELECT owner FROM registry_owner WHERE name=?", (name,)).fetchone()
+        return r[0] if r else None
+
+    def promote(self, name: str, job_id: str, user: str, note: str = None, admin: bool = False) -> dict:
+        """Puts job_id in use as a new version of `name`. The first person to promote a name owns it; after that
+        only they (or an admin) may promote. Raises PermissionError otherwise. Checked inside the same
+        transaction, so two people claiming a new name at once can't both win."""
         with self._conn() as c:
             c.execute("BEGIN IMMEDIATE")
+            c.execute("INSERT OR IGNORE INTO registry_owner VALUES (?,?,?)", (name, user, _now_iso()))
+            owner = c.execute("SELECT owner FROM registry_owner WHERE name=?", (name,)).fetchone()[0]
+            if owner != user and not admin:
+                c.execute("ROLLBACK")
+                raise PermissionError(owner)
             v = c.execute("SELECT COALESCE(MAX(version), 0) FROM registry WHERE name=?", (name,)).fetchone()[0] + 1
             c.execute("UPDATE registry SET status='archived' WHERE name=? AND status='production'", (name,))
             c.execute("INSERT INTO registry VALUES (?,?,?,?,?,?,?)", (name, v, job_id, "production", user, _now_iso(), note))
@@ -66,9 +87,12 @@ class Registry:
             rows = c.execute("SELECT name, version, job_id, status, promoted_by, promoted_at, note FROM registry "
                              "ORDER BY name, version DESC").fetchall()
             counts = dict(c.execute("SELECT name, COUNT(*) FROM predictions GROUP BY name").fetchall())
+            owners = dict(c.execute("SELECT name, owner FROM registry_owner").fetchall())
+            keys = {r[0] for r in c.execute("SELECT name FROM feedback_keys")}
         out = {}
         for name, v, job, status, by, at, note in rows:
-            e = out.setdefault(name, {"name": name, "production": None, "versions": [], "predictions": counts.get(name, 0)})
+            e = out.setdefault(name, {"name": name, "owner": owners.get(name), "feedback_key": name in keys,
+                                      "production": None, "versions": [], "predictions": counts.get(name, 0)})
             item = {"version": v, "job_id": job, "status": status, "promoted_by": by, "promoted_at": at, "note": note}
             e["versions"].append(item)
             if status == "production":
@@ -78,6 +102,30 @@ class Registry:
     def names_using(self, job_id: str) -> list:
         with self._conn() as c:
             return [r[0] for r in c.execute("SELECT name FROM registry WHERE job_id=? AND status='production'", (job_id,))]
+
+    # ------------------------------------------------------------ feedback keys
+    def new_feedback_key(self, name: str, user: str) -> str:
+        """A new key for sending outcomes to `name` (replaces the old one). Only its hash is stored."""
+        import hashlib
+        import secrets
+        key = "fb_" + secrets.token_urlsafe(24)
+        with self._conn() as c:
+            c.execute("INSERT OR REPLACE INTO feedback_keys VALUES (?,?,?,?)",
+                      (name, hashlib.sha256(key.encode()).hexdigest(), user, _now_iso()))
+        return key
+
+    def revoke_feedback_key(self, name: str) -> bool:
+        with self._conn() as c:
+            return c.execute("DELETE FROM feedback_keys WHERE name=?", (name,)).rowcount > 0
+
+    def feedback_key_ok(self, name: str, key: str) -> bool:
+        import hashlib
+        import hmac
+        if not key:
+            return False
+        with self._conn() as c:
+            r = c.execute("SELECT key_sha256 FROM feedback_keys WHERE name=?", (name,)).fetchone()
+        return bool(r) and hmac.compare_digest(r[0], hashlib.sha256(key.encode()).hexdigest())
 
     # ------------------------------------------------------------ prediction log + feedback
     def log(self, name: str, job_id: str, rows: list, out: pd.DataFrame, drift_rows: int) -> list:

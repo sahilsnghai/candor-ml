@@ -88,7 +88,8 @@ if CORS_ORIGINS:
 USERS = Users(CONFIG["users_file"], API_TOKEN)
 OPEN_PATHS = ("/api/health", "/api/auth")
 # viewers are read-only, but may predict (it changes nothing)
-VIEWER_POST_OK = re.compile(r"^/api/(jobs/[^/]+/predict(-rows)?|models/[^/]+/predict-rows)$")
+# (feedback: a viewer may send outcomes with the model's feedback key; the route checks it)
+VIEWER_POST_OK = re.compile(r"^/api/(jobs/[^/]+/predict(-rows)?|models/[^/]+/(predict-rows|feedback))$")
 ADMIN_ONLY = re.compile(r"^/api/(storage/|users)")
 OWNED = re.compile(r"^/api/(jobs|datasets)/([^/]+)")
 
@@ -1119,14 +1120,23 @@ def registry_promote(name: str, req: PromoteRequest, request: Request):
         raise HTTPException(403, "you can only put your own runs in use")
     if j.get("test_locked"):
         raise HTTPException(409, "reveal this run's exam score first (it is still locked)")
-    return REGISTRY.promote(name, req.job_id, user["name"], req.note)
+    try:
+        return REGISTRY.promote(name, req.job_id, user["name"], req.note, admin=user["role"] == "admin")
+    except PermissionError as e:
+        raise HTTPException(403, f"the name '{name}' belongs to {e.args[0]}, who put it in use first. "
+                                 "Choose another name, or ask them (or an admin) to put your run in use") from None
+
+
+def name_owner_only(name: str, user: dict, action: str):
+    """Only the owner of a model name (the first person who put it in use) or an admin may change it (SEC-2)."""
+    owner = REGISTRY.owner(name)
+    if owner is not None and user["role"] != "admin" and owner != user["name"]:
+        raise HTTPException(403, f"only {owner} (who put '{name}' in use) or an admin can {action}")
 
 
 @app.post("/api/registry/{name}/retire", tags=["models in use"], summary="Stop using a named model")
 def registry_retire(name: str, request: Request):
-    prod, user = REGISTRY.production(name), user_of(request)
-    if prod and user["role"] != "admin" and prod["promoted_by"] != user["name"]:
-        raise HTTPException(403, "only the person who put it in use, or an admin, can retire it")
+    name_owner_only(name, user_of(request), "stop using it")
     if not REGISTRY.retire(name):
         raise HTTPException(404, f"no model in use called '{name}'")
     return {"retired": name}
@@ -1162,9 +1172,40 @@ class FeedbackRequest(BaseModel):
                                  description='[{"prediction_id": "...", "actual": "yes"}, ...]')
 
 
+@app.post("/api/registry/{name}/feedback-key", tags=["models in use"],
+          summary="Create (or replace) the key an app uses to send outcomes for this name; shown once")
+def feedback_key_create(name: str, request: Request):
+    if not REGISTRY.owner(name):
+        raise HTTPException(404, f"no model called '{name}'. See GET /api/registry")
+    name_owner_only(name, user_of(request), "create its feedback key")
+    key = REGISTRY.new_feedback_key(name, user_of(request)["name"])
+    return {"name": name, "feedback_key": key,
+            "note": "Shown only now. Send it as the X-Feedback-Key header with POST /api/models/{name}/feedback."}
+
+
+@app.delete("/api/registry/{name}/feedback-key", tags=["models in use"], summary="Revoke the feedback key")
+def feedback_key_revoke(name: str, request: Request):
+    name_owner_only(name, user_of(request), "revoke its feedback key")
+    if not REGISTRY.revoke_feedback_key(name):
+        raise HTTPException(404, f"'{name}' has no feedback key")
+    return {"revoked": name}
+
+
 @app.post("/api/models/{name}/feedback", tags=["models in use"],
           summary="Send the real outcomes of earlier predictions (what really happened)")
-def model_feedback(name: str, req: FeedbackRequest):
+def model_feedback(name: str, req: FeedbackRequest, request: Request):
+    """Accepted from the name's owner, an admin, or anyone sending the name's key in X-Feedback-Key
+    (fake outcomes would make the live-quality numbers lie)."""
+    user = user_of(request)
+    key = request.headers.get("x-feedback-key")
+    if key:
+        if not REGISTRY.feedback_key_ok(name, key):
+            raise HTTPException(403, "wrong or revoked feedback key")
+    else:
+        owner = REGISTRY.owner(name)
+        if user["role"] != "admin" and owner != user["name"]:
+            raise HTTPException(403, f"only {owner or 'the owner'} (who put '{name}' in use), an admin, or an app "
+                                     "with the model's feedback key (X-Feedback-Key header) can send outcomes")
     bad = [o for o in req.outcomes if "prediction_id" not in o or "actual" not in o]
     if bad:
         raise HTTPException(422, "each outcome needs prediction_id and actual")

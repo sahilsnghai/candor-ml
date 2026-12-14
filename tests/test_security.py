@@ -107,3 +107,75 @@ def test_cli_still_reads_local_paths(tmp_path, files):
     res = subprocess.run([sys.executable, str(ROOT / "src/ingest.py")], cwd=run, capture_output=True, text=True,
                          env={"PIPELINE_RUN_DIR": str(run), "PATH": "/usr/bin:/bin"})
     assert "Loaded 2 rows" in res.stdout
+
+
+# ---------------------------------------------------------------- SEC-2: model names in use
+def finished_run(store, jid, owner):
+    import json
+    run = store / "runs" / jid
+    (run / "models").mkdir(parents=True)
+    (run / "models/model.pkl").write_bytes(b"x")
+    (run / "reports").mkdir()
+    from app.jobstore import JobStore
+    JobStore(store / "automl.db", store / "runs").put({
+        "job_id": jid, "name": jid, "status": "completed", "task": "classification", "target": "churn",
+        "sort_metric": "F1", "created_at": jid, "test_locked": False, "owner": owner})
+    (run / "job.json").write_text(json.dumps({"job_id": jid, "status": "completed", "owner": owner}))
+
+
+def test_registry_name_belongs_to_first_promoter(make_client, team, tmp_path):
+    c = make_client()
+    store = tmp_path / "storage"
+    finished_run(store, "job_alice", "asha")
+    finished_run(store, "job_alice2", "asha")
+    finished_run(store, "job_bob", "ravi")
+    promote = lambda who, job, name="churn": c.post(f"/api/registry/{name}/promote",   # noqa: E731
+                                                     json={"job_id": job}, headers=team[who])
+    assert promote("asha", "job_alice").status_code == 200
+    r = promote("ravi", "job_bob")                                     # take over asha's name: no
+    assert r.status_code == 403 and "asha" in r.json()["detail"]
+    assert c.post("/api/registry/churn/retire", headers=team["ravi"]).status_code == 403
+    assert promote("asha", "job_alice2").status_code == 200            # the owner may add versions
+    assert promote("asha", "job_alice").json()["version"] == 3         # ... and roll back
+    reg = {m["name"]: m for m in c.get("/api/registry", headers=team["vic"]).json()}
+    assert reg["churn"]["owner"] == "asha" and reg["churn"]["production"]["job_id"] == "job_alice"
+    assert promote("boss", "job_bob").status_code == 200               # an admin may (e.g. owner left)
+    assert promote("ravi", "job_bob", "ravi-churn").status_code == 200  # another name is free
+    assert c.post("/api/registry/churn/retire", headers=team["asha"]).status_code == 200
+
+
+def test_existing_names_get_their_first_promoter_as_owner(tmp_path):
+    """Names promoted before owners existed: the person who promoted version 1 owns them."""
+    import sqlite3
+
+    from app.serving import Registry
+    db = tmp_path / "automl.db"
+    with sqlite3.connect(db) as c:
+        c.execute("""CREATE TABLE registry (name TEXT, version INTEGER, job_id TEXT, status TEXT,
+                     promoted_by TEXT, promoted_at TEXT, note TEXT, PRIMARY KEY (name, version))""")
+        c.executemany("INSERT INTO registry VALUES (?,?,?,?,?,?,?)", [
+            ("churn", 1, "j1", "archived", "asha", "t1", None), ("churn", 2, "j2", "production", "ravi", "t2", None)])
+    assert Registry(db, tmp_path).owner("churn") == "asha"
+
+
+def test_feedback_needs_owner_admin_or_key(make_client, team, tmp_path):
+    c = make_client()
+    store = tmp_path / "storage"
+    finished_run(store, "job_alice", "asha")
+    assert c.post("/api/registry/churn/promote", json={"job_id": "job_alice"}, headers=team["asha"]).status_code == 200
+    from app.serving import Registry
+    ids = Registry(store / "automl.db", store / "runs").log(
+        "churn", "job_alice", [{"a": 1}, {"a": 2}], pd.DataFrame({"prediction_label": ["yes", "no"]}), 0)
+    send = lambda headers: c.post("/api/models/churn/feedback", headers=headers,   # noqa: E731
+                                  json={"outcomes": [{"prediction_id": ids[0], "actual": "no"}]})
+    assert send(team["ravi"]).status_code == 403                       # another editor: no fake outcomes
+    assert send(team["vic"]).status_code == 403
+    assert send(team["asha"]).json()["updated"] == 1
+    assert send(team["boss"]).json()["updated"] == 1
+    # the owner creates a key for her app; anyone logged in who has it may send outcomes
+    assert c.post("/api/registry/churn/feedback-key", headers=team["ravi"]).status_code == 403
+    key = c.post("/api/registry/churn/feedback-key", headers=team["asha"]).json()["feedback_key"]
+    assert send({**team["vic"], "X-Feedback-Key": key}).json()["updated"] == 1
+    assert send({**team["ravi"], "X-Feedback-Key": "wrong"}).status_code == 403
+    assert c.delete("/api/registry/churn/feedback-key", headers=team["asha"]).status_code == 200
+    assert send({**team["vic"], "X-Feedback-Key": key}).status_code == 403   # revoked

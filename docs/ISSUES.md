@@ -28,12 +28,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** API/UI only accept dataset ids the user owns or paths inside the allowed folders; absolute, `../`, symlink, other user's dataset path and `/etc/passwd` are refused with a plain message that shows no file content; admins need the server setting; the CLI still reads local paths.
 **Test:** `tests/test_security.py::test_paths_outside_allowed_folders_are_refused`, `::test_other_users_dataset_by_path_is_refused`, `::test_admin_needs_server_setting_for_other_paths`, `::test_cli_still_reads_local_paths`
 
-### SEC-2 · Critical · Open
+### SEC-2 · Critical · Fixed
 **Problem:** [#3] Any editor can promote their run over another person's model name in the registry (the owner then cannot retire it), and anyone can send fake outcomes to any model's `/feedback`.
 **Proof:** Review: Alice promoted `churn`; Bob promoted his dummy run as `churn` v2; Alice's retire was refused; Alice's app then predicted with Bob's job. `registry_promote` checks who owns the run, not who owns the name.
 **Fix plan:** The name belongs to the person who first promoted it (`registry_owner` table, filled from the first version for existing names). Only the owner or an admin may promote, retire or roll back. Feedback is accepted from the owner, an admin, or a per-name feedback key (`POST/DELETE /api/registry/{name}/feedback-key`, stored hashed) sent as `X-Feedback-Key`.
 **Done when:** editor B gets 403 for promote / retire / rollback / feedback on A's name; A and an admin can; a valid feedback key works, a revoked one does not.
-**Test:** `tests/test_security.py::test_registry_name_belongs_to_first_promoter`, `::test_feedback_needs_owner_admin_or_key`
+**Test:** `tests/test_security.py::test_registry_name_belongs_to_first_promoter`, `::test_existing_names_get_their_first_promoter_as_owner`, `::test_feedback_needs_owner_admin_or_key`
 
 ### SEC-3 · High · Open
 **Problem:** [new] Nothing stops or warns you when the server is reachable on a network with login switched off: everyone who can reach the port is an admin.

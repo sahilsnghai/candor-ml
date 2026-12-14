@@ -545,7 +545,7 @@ Set them in **Fixed settings per model** (`compare.model_params`), or let tuning
 - **Why this prediction?** Tick **Explain each prediction**. Each row gets 3 reasons, for example `tenure = 2 (+31 pts)`: this value raised the chance of "yes" by 31 percentage points compared with typical values. With the optional `shap` extra, tree models get exact SHAP values.
 - **Download:** the .zip has the model, its settings (including the cut-off) and a README with working code.
 - **One row at a time (apps):** `POST /api/jobs/<id>/predict-rows` with JSON rows.
-- **Put in use:** give the model a name (e.g. `churn`). Apps call `/api/models/churn/predict-rows`. Each answer has a `prediction_id`. Later, send what really happened to `/feedback`. The **Models in use** page then shows real-life quality next to the exam score, and warns when it gets worse. You can switch to a newer run, or go back to an older one, without changing the apps.
+- **Put in use:** give the model a name (e.g. `churn`). Apps call `/api/models/churn/predict-rows`. Each answer has a `prediction_id`. Later, send what really happened to `/feedback`. The **Models in use** page then shows real-life quality next to the exam score, and warns when it gets worse. You can switch to a newer run, or go back to an older one, without changing the apps. The name belongs to you (the first person who used it): only you or an admin can change it or send outcomes. Give an app that sends outcomes the name's **feedback key** instead of your own token.
 - **Many requests per second:** run the separate model server (`uvicorn app.model_server:app --workers 4`).
 
 ---

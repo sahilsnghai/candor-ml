@@ -139,7 +139,7 @@ The API runs **the same three scripts**, each job in its own folder `storage/run
 | Datasets | `POST/GET /api/datasets`, `GET/DELETE /api/datasets/{id}`, `GET /api/datasets/{id}/checks` |
 | Settings | `GET /api/options`, `GET /api/params/default`, `POST /api/params/validate`, `POST /api/params/to-yaml`, `POST /api/params/from-yaml` |
 | Jobs | `POST /api/train`, `GET /api/jobs`, `GET/DELETE /api/jobs/{id}`, `.../logs`, `.../results`, `.../params`, `.../plots/{file}`, `.../model`, `.../bundle`, `.../schema`, `.../predictions/{file}`, `POST .../cancel`, `.../reproduce`, `.../unlock-test`, `.../predict`, `.../predict-rows` |
-| Models in use | `GET /api/registry`, `POST /api/registry/{name}/promote`, `.../retire`, `POST /api/models/{name}/predict-rows`, `.../feedback`, `GET .../monitor` |
+| Models in use | `GET /api/registry`, `POST /api/registry/{name}/promote`, `.../retire`, `POST/DELETE .../feedback-key`, `POST /api/models/{name}/predict-rows`, `.../feedback`, `GET .../monitor` |
 | Compare | `GET /api/compare?ids=` |
 | Model server | `POST /predict/{name}`, `GET /health` (separate app: `app.model_server`) |
 
@@ -158,7 +158,7 @@ The API runs **the same three scripts**, each job in its own folder `storage/run
 | `data.joins` entries | user / UI → API `resolve_joins` → ingest, schema | `{path or dataset_id, on, columns?, where?, duplicates?, indicator?, fill?, prefix?, how?}`; the API turns `ds_...` ids into file paths (ownership-checked); YAML's `on` → `True` is fixed by `normalize_joins` |
 | job `test_locked` | API `train` / `unlock-test` → `read_results`, `list_jobs`, `compare` | hides `metrics.json`, test examples and `summary` keys in `TEST_ONLY_SUMMARY_KEYS` (`test_ci`, `test_scores_at_50pct`, `fairness`) |
 | `reports/manifest.json` | ingest → API (`reproduction`), MLflow | `{created_at, data{path, sha256, bytes}, joined_files{path: sha256}, params_sha256, code_sha256, versions{}}` |
-| `storage/automl.db` | API workers, model server | tables `jobs(job_id, status, worker, heartbeat, attempts, data json incl. stages_done, proc_pid, adopt, owner, reproduces)`, `registry(name, version, job_id, status, promoted_by, promoted_at, note)`, `predictions(id, name, job_id, ts, day, row, prediction, score, drift, actual)` |
+| `storage/automl.db` | API workers, model server | tables `jobs(job_id, status, worker, heartbeat, attempts, data json incl. stages_done, proc_pid, adopt, owner, reproduces)`, `registry(name, version, job_id, status, promoted_by, promoted_at, note)`, `registry_owner(name, owner, since)` (first promoter owns the name), `feedback_keys(name, key_sha256, created_by, created_at)`, `predictions(id, name, job_id, ts, day, row, prediction, score, drift, actual)` |
 | `storage/users.json` | `scripts/users.py` → API, model server | `[{name, role, token_sha256}]` |
 | `note: ...` lines on stdout | `predict.py` → CSV predict endpoint (`notes`) | column notes, join notes and drift warnings |
 | `app/options.py` field keys | options → UI → params | dotted paths into `params.yaml` (`data.split`, `forecast.covariates`…); section `tasks` limit where they show; `exclude` keeps two column pickers apart |
