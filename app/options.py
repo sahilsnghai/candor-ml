@@ -147,6 +147,10 @@ METRICS = {
         {"value": "F1", "label": "F1 score", "higher_is_better": True,
          "help": "Balances 'catching the real cases' and 'not raising false alarms'. "
                  "Best default when one answer is much rarer than the other (fraud, churn, disease)."},
+        {"value": "Macro F1", "label": "Macro F1 (every answer counts the same)", "higher_is_better": True,
+         "help": "F1 worked out for each answer separately, then averaged with equal weight, so a rare answer "
+                 "counts as much as a common one. Best for 3+ answers when the rare ones matter. (Plain F1 with "
+                 "3+ answers weights each answer by how common it is.)"},
         {"value": "Accuracy", "label": "Accuracy", "higher_is_better": True,
          "help": "Percent of predictions that are right. Only fair when the answers are roughly balanced "
                  "(e.g. 50/50). With 95% 'no', a model that always says 'no' gets 95% and is useless."},
@@ -724,7 +728,8 @@ GOALS = {
     ],
     "multiclass": [
         {"value": "balanced", "label": "Do well on every answer, also the rare ones",
-         "help": "Each answer counts, whatever its size (F1).", "sets": {"compare.sort_metric": "F1"}},
+         "help": "Each answer counts the same, whatever its size (Macro F1).",
+         "sets": {"compare.sort_metric": "Macro F1"}},
         {"value": "accuracy", "label": "Just be right as often as possible",
          "help": "Common answers count most (Accuracy).", "sets": {"compare.sort_metric": "Accuracy"}},
     ],

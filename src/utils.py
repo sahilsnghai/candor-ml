@@ -16,7 +16,7 @@ CODE_ROOT = Path(__file__).resolve().parent.parent
 ROOT = Path(os.environ.get("PIPELINE_RUN_DIR", CODE_ROOT)).resolve()
 
 VALID_TASKS = ("classification", "regression", "forecast")
-CLASSIFICATION_METRICS = {"Accuracy", "AUC", "Recall", "Prec.", "F1", "Kappa", "MCC"}
+CLASSIFICATION_METRICS = {"Accuracy", "AUC", "Recall", "Prec.", "F1", "Macro F1", "Kappa", "MCC"}
 REGRESSION_METRICS = {"MAE", "MSE", "RMSE", "R2", "RMSLE", "MAPE"}
 LOWER_IS_BETTER = {"MAE", "MSE", "RMSE", "RMSLE", "MAPE"}
 

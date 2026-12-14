@@ -133,6 +133,9 @@ function renderLeaderboard(job) {
   if (!lb || !lb.length) return;
   const metric = job.sort_metric, info = metricInfo(job.task, metric);
   const cols = Object.keys(lb[0]).filter((c) => !["id", "Model", "TT (Sec)"].includes(c));
+  // ML-2: with 3+ answers PyCaret's F1 is weighted by class size; say so (Macro F1 counts every answer the same)
+  const multi = ((job.results.summary || {}).n_classes || 0) > 2;
+  const lbLabel = (c) => (c === "F1" && multi ? "F1 (weighted)" : c);
   const vals = lb.map((r) => r[metric]).filter((v) => v != null);
   const max = Math.max(...vals), min = Math.min(...vals);
   const width = (v) => {
@@ -143,7 +146,7 @@ function renderLeaderboard(job) {
   const running = ["queued", "running"].includes(job.status);
   $("#leader-note").textContent = `${info.higher_is_better ? "Higher" : "Lower"} ${info.label} is better · cross-validation on training data${running ? " · updating live" : ""}`;
   el.innerHTML = `<div class="table-wrap"><table>
-    <thead><tr><th>#</th><th>Model</th>${cols.map((c) => `<th class="num">${c === metric ? `<u>${esc(c)}</u>` : esc(c)}</th>`).join("")}<th class="num">Time (s)</th></tr></thead>
+    <thead><tr><th>#</th><th>Model</th>${cols.map((c) => `<th class="num" ${c === "F1" && multi ? 'title="3+ answers: each answer weighted by how common it is; see Macro F1"' : ""}>${c === metric ? `<u>${esc(lbLabel(c))}</u>` : esc(lbLabel(c))}</th>`).join("")}<th class="num">Time (s)</th></tr></thead>
     <tbody>${lb.map((r, i) => `<tr class="${i === 0 && !running ? "winner" : ""}">
       <td>${i === 0 ? "🏆" : i + 1}</td><td>${esc(r.Model)}</td>
       ${cols.map((c) => c === metric
@@ -176,7 +179,8 @@ function scoreExplain(task, key, v, posLabel) {
     accuracy: `${P(v)} of predictions were right.`,
     precision: `When it predicts “${posLabel}”, it is right ${P(v)} of the time.`,
     recall: `It catches ${P(v)} of the real “${posLabel}” cases.`,
-    f1: `Balance of catch rate and alarm accuracy for “${posLabel}”.`,
+    f1: posLabel === "each class" ? "Balance of catch rate and alarm accuracy, averaged over the answers weighted by how common each is." : `Balance of catch rate and alarm accuracy for “${posLabel}”.`,
+    f1_macro: "Like F1, but every answer counts the same, also the rare ones.",
     auc: `${v >= 0.9 ? "Excellent" : v >= 0.8 ? "Good" : v >= 0.7 ? "Fair" : "Weak"} at ranking “${posLabel}” above the rest (0.5 = coin flip).`,
     mae: `On average the prediction is off by ${fmt(v)}.`,
     rmse: `Typical miss, counting big misses more: ${fmt(v)}.`,
@@ -196,7 +200,7 @@ async function renderResults(job) {
   const labels = [...new Set(sample.map((x) => String(x.actual)))].sort();
   const binary = sm.positive_label != null || labels.length === 2;
   const posLabel = sm.positive_label ?? (labels.length === 2 ? labels[1] : "each class");
-  const mainKey = { F1: "f1", Accuracy: "accuracy", AUC: "auc", Recall: "recall", "Prec.": "precision", MAE: "mae", RMSE: "rmse", R2: "r2", MAPE: "mape" }[job.sort_metric];
+  const mainKey = { F1: "f1", "Macro F1": "f1_macro", Accuracy: "accuracy", AUC: "auc", Recall: "recall", "Prec.": "precision", MAE: "mae", RMSE: "rmse", R2: "r2", MAPE: "mape" }[job.sort_metric];
 
   let verdict;
   if (r.test_locked) {
@@ -224,7 +228,7 @@ async function renderResults(job) {
   const ci = sm.test_ci || {};
   const cards = Object.entries(ts).map(([k, v]) => `
     <div class="score ${k === mainKey ? "main" : ""}">
-      <div class="label">${esc(k)}${k === mainKey ? " · chosen score" : ""}</div>
+      <div class="label">${esc(k === "f1" && !binary ? "f1 (weighted)" : k === "f1_macro" ? "macro f1" : k)}${k === mainKey ? " · chosen score" : ""}</div>
       <div class="value">${k === "mape" ? pct(v, 1) : fmt(v)}</div>
       ${ci[k] ? `<div class="small muted" title="95% confidence range">likely ${fmt(ci[k][0])} – ${fmt(ci[k][1])}</div>` : ""}
       <div class="explain">${esc(scoreExplain(task, k, v, posLabel))}</div>

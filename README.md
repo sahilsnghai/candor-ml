@@ -521,6 +521,7 @@ compare:
 | `Recall` | Of all real positives, how many did we catch | **Missing a positive is costly**: disease, fraud, safety defects. |
 | `Prec.` | Of everything we flagged, how many were right | **False alarms are costly**: spam filter deleting real mail, flagging honest customers. |
 | `F1` | Balance of Precision and Recall | Imbalanced data and you care about both. **Good default for imbalanced problems.** |
+| `Macro F1` | F1 per answer, averaged with equal weight | 3+ answers where the rare ones matter. Plain `F1` with 3+ answers is weighted by how common each answer is, so a model that never predicts a 2% answer can still score 0.97; Macro F1 shows it. The exam reports both (`f1`, `f1_macro`). |
 | `Kappa` / `MCC` | Accuracy corrected for chance | Strong single-number score for imbalanced data. MCC is considered one of the most honest. |
 
 #### Regression metrics (`sort_metric`)

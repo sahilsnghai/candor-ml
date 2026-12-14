@@ -208,3 +208,21 @@ def test_no_skill_model_is_flagged_and_keeps_half(tmp_path):
     board = pd.read_csv(tmp_path / "run/reports/model_comparison.csv")
     assert "dummy" not in set(board["id"])                     # scored, but not in the race unless chosen
     assert "exam_warnings" in s["exam_keys"]
+
+
+def test_multiclass_macro_f1_run(tmp_path):
+    """ML-2: three answers, one rare; Macro F1 picks the winner and is reported next to the weighted F1."""
+    rng = np.random.default_rng(5)
+    n = 900
+    x1, x2 = rng.normal(size=n), rng.normal(size=n)
+    plan = np.where(x1 > 1.7, "enterprise", np.where(x2 > 0, "pro", "basic"))   # enterprise ~4%
+    df = pd.DataFrame({"x1": x1, "x2": x2, "noise": rng.normal(size=n), "plan": plan})
+    df.to_csv(tmp_path / "plans.csv", index=False)
+    out = run_pipeline(tmp_path / "run", tmp_path / "plans.csv", {
+        "data": {"target": "plan", "drop_columns": []}, "compare": {"models": ["lr", "dt"], "fold": 3,
+                                                                     "sort_metric": "Macro F1"},
+        "tune": {"enabled": False}, "reports": {"plots": []}})
+    board = pd.read_csv(tmp_path / "run/reports/model_comparison.csv")
+    assert "Macro F1" in board.columns and out["summary"]["n_classes"] == 3
+    assert "Macro F1" in out["summary"]["stages"]["compare"]
+    assert 0 < out["metrics"]["f1_macro"] <= out["metrics"]["f1"] + 0.2 and "f1_macro" in out["summary"]["test_ci"]

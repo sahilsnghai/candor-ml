@@ -365,6 +365,24 @@ def threshold_gain_share(y_true, proba, threshold: float, metric: str = "F1", n:
 
 
 # =====================================================================
+# Exam scores (classification)
+# =====================================================================
+def classification_scores(y_true, y_pred, pos=None) -> dict:
+    """Test scores for a classifier. pos given (two answers): precision / recall / F1 of that answer.
+    Otherwise (3+ answers) they are averaged over the answers WEIGHTED by how common each is, so a rare answer
+    hardly counts; f1_macro gives every answer the same weight (ML-2), so a rare answer the model never
+    predicts pulls it down."""
+    avg = "binary" if pos is not None else "weighted"
+    kw = dict(average=avg, zero_division=0, **({"pos_label": pos} if pos is not None else {}))
+    out = {"accuracy": metrics.accuracy_score(y_true, y_pred),
+           "precision": metrics.precision_score(y_true, y_pred, **kw),
+           "recall": metrics.recall_score(y_true, y_pred, **kw),
+           "f1": metrics.f1_score(y_true, y_pred, **kw),
+           "f1_macro": metrics.f1_score(y_true, y_pred, average="macro", zero_division=0)}
+    return {k: round(float(v), 4) for k, v in out.items()}
+
+
+# =====================================================================
 # Skill: does the model beat guessing? (ML-1)
 # =====================================================================
 LOWER_BETTER = {"MAE", "MSE", "RMSE", "RMSLE", "MAPE"}

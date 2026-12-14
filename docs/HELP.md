@@ -446,6 +446,7 @@ Imagine 100 payments: 10 are fraud. The model flags 12; 8 of them are really fra
 | **Recall** | Of the real "yes" cases, how many did it catch? | 8 / 10 = 80% |
 | **F1** | Balance of precision and recall | 0.73 |
 | **AUC** | How well does it rank "yes" above "no"? 0.5 = coin flip, 1 = perfect | Does not depend on the cut-off |
+| **Macro F1** | F1 for each answer, averaged with equal weight: rare answers count as much as common ones (3+ answers). Plain F1 with 3+ answers is weighted by how common each answer is | 0 to 1 |
 | **MCC / Kappa** | Strict all-round score, honest with rare answers | −1 to 1 |
 
 **Which one to choose?**
@@ -594,9 +595,9 @@ compare: {models: [ridge, rf, et, lightgbm], sort_metric: MAE}
 *Which plan will a customer buy: basic, pro, enterprise?*
 ```yaml
 data: {target: plan, stratify: true}
-compare: {models: [lr, rf, lightgbm], sort_metric: F1}
+compare: {models: [lr, rf, lightgbm], sort_metric: Macro F1}
 ```
-**Why:** F1 here is averaged over the plans, so the rare "enterprise" counts too. The yes/no cut-off does not apply to 3+ answers.
+**Why:** Macro F1 works out F1 for each plan and averages them with **equal** weight, so the rare "enterprise" counts as much as "basic". (Plain F1 with 3+ answers weights each plan by how common it is: a model that never predicts a 2% plan can still score 0.97.) This is what the goal "Do well on every answer, also the rare ones" picks. The yes/no cut-off does not apply to 3+ answers.
 
 ### Example 5: Repeated rows per customer (group split)
 *Each row is one month of one customer.*

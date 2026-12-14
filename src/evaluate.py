@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 from sklearn import metrics
 
-from checks import bootstrap_ci, drift_report, exam_skill_warnings, group_report
+from checks import bootstrap_ci, classification_scores, drift_report, exam_skill_warnings, group_report
 from utils import (ROOT, exam_print, load_params, load_schema, log_to_mlflow, predict_frame, pycaret_module, progress,
                    start_exam_log)
 
@@ -43,12 +43,8 @@ sample.head(200).to_csv(ROOT / "reports/test_predictions.csv", index=False)
 if task == "classification":
     avg = "binary" if y_true.nunique() == 2 else "weighted"
     pos = sorted(y_true.unique())[-1] if avg == "binary" else 1
-    scores = {
-        "accuracy": metrics.accuracy_score(y_true, y_pred),
-        "precision": metrics.precision_score(y_true, y_pred, average=avg, pos_label=pos, zero_division=0),
-        "recall": metrics.recall_score(y_true, y_pred, average=avg, pos_label=pos, zero_division=0),
-        "f1": metrics.f1_score(y_true, y_pred, average=avg, pos_label=pos, zero_division=0),
-    }
+    # 3+ answers: f1 is weighted by class size, f1_macro counts every answer the same (ML-2)
+    scores = classification_scores(y_true, y_pred, pos=pos if avg == "binary" else None)
     proba = None
     try:
         proba = model.predict_proba(X)
@@ -77,6 +73,7 @@ if task == "classification":
                          f1=lambda a, b: metrics.f1_score(a, b, zero_division=0))
     else:
         score_fns["f1"] = lambda a, b: metrics.f1_score(a, b, average="weighted", zero_division=0)
+    score_fns["f1_macro"] = lambda a, b: metrics.f1_score(a, b, average="macro", zero_division=0)
 else:
     scores = {
         "rmse": float(np.sqrt(metrics.mean_squared_error(y_true, y_pred))),

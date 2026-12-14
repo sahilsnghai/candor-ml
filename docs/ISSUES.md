@@ -125,12 +125,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** a pure-noise target gives the warning and keeps 0.5.
 **Test:** `tests/test_pipeline.py::test_no_skill_model_is_flagged_and_keeps_half` (slow), `tests/test_checks_review.py::test_skill_warnings`
 
-### ML-2 · High · Open
+### ML-2 · High · Fixed
 **Problem:** [#6] For 3+ classes F1 is weighted by class size, but the "balanced" goal says every answer counts and HELP Example 4 says the rare class counts too.
 **Proof:** PyCaret metric container and `evaluate.py:42` use `average="weighted"`; a model that never predicts a 2% class gets weighted F1 0.97 vs macro F1 0.66.
 **Fix plan:** Add a `Macro F1` CV metric (add_metric) and `f1_macro` test score; the balanced goal maps to Macro F1 for 3+ classes; leaderboard/results say which F1; fix HELP Example 4 and the goal text.
 **Done when:** a never-predicted 2% class gives a low macro F1; balanced goal uses it.
-**Test:** `tests/test_checks_review.py::test_macro_f1_punishes_missing_rare_class`, `tests/test_config.py::test_macro_f1_is_a_valid_sort_metric`
+**Test:** `tests/test_checks_review.py::test_macro_f1_punishes_missing_rare_class`, `::test_balanced_goal_uses_macro_f1_for_several_answers`, `tests/test_pipeline.py::test_multiclass_macro_f1_run` (slow)
 
 ### ML-3 · High · Open
 **Problem:** [#8] The "beats 50% in 9 of 10 re-samples" rule re-samples the same out-of-fold rows that picked the cut-off, so it is optimistic.

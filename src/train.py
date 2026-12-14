@@ -137,6 +137,13 @@ if task == "classification" and train[d["target"]].nunique() == 2:
         pc.remove_metric(mid)
         pc.add_metric(mid, mname, fn, average="binary", pos_label=1, zero_division=0)
 
+# ML-2: PyCaret's F1 for 3+ answers is weighted by class size, so a rare answer hardly counts. Macro F1 gives
+# every answer the same weight ("do well on every answer, also the rare ones").
+if task == "classification":
+    from sklearn.metrics import f1_score
+    pc.add_metric("f1_macro", "Macro F1", f1_score, average="macro", zero_division=0)
+    summary["n_classes"] = int(train[d["target"]].nunique())   # 3+: the UI labels F1 as "weighted"
+
 steps = [name for name, _ in pc.get_config("pipeline").steps]
 print("Preprocessing steps:", steps, flush=True)
 summary.update(preprocessing_steps=steps, train_rows=len(train),

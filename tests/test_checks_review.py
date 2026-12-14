@@ -115,3 +115,25 @@ def test_skill_warnings():
     assert len(w) == 2 and "0.5" in w[0] and "99%" in w[1]
     assert exam_skill_warnings(auc_ci=(0.7, 0.8), share_flagged=0.35, actual_rate=0.3, positive="yes") == []
     assert exam_skill_warnings(auc_ci=None, share_flagged=0.97, actual_rate=0.96, positive="yes") == []   # really 96% yes
+
+
+# ---------------------------------------------------------------- ML-2: macro F1 for "every answer counts"
+def test_macro_f1_punishes_missing_rare_class():
+    from checks import classification_scores
+    y = np.array(["a"] * 490 + ["b"] * 490 + ["rare"] * 20)        # 2% rare class
+    pred = np.where(y == "rare", "a", y)                              # never predicts the rare class
+    s = classification_scores(y, pred)
+    assert s["f1"] > 0.95                                             # weighted F1 hides it
+    assert s["f1_macro"] < 0.7                                         # macro F1 shows it
+    perfect = classification_scores(y, y)
+    assert perfect["f1_macro"] == 1.0
+    two = classification_scores(np.array(["no", "yes", "yes", "no"]), np.array(["no", "yes", "no", "no"]), pos="yes")
+    assert two["f1"] == round(2 / 3, 4) and "f1_macro" in two
+
+
+def test_balanced_goal_uses_macro_f1_for_several_answers():
+    from app.options import GOALS
+    from utils import CLASSIFICATION_METRICS
+    assert "Macro F1" in CLASSIFICATION_METRICS
+    balanced = next(g for g in GOALS["multiclass"] if g["value"] == "balanced")
+    assert balanced["sets"]["compare.sort_metric"] == "Macro F1" and "Macro F1" in balanced["help"]
