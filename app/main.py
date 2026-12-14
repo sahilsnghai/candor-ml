@@ -387,6 +387,42 @@ class TrainRequest(BaseModel):
         }}]}}
 
 
+DATA_DIRS = CONFIG["data_dirs"]
+OUTSIDE = ("is outside the folders this server may read data from. Upload the file (New run, or POST /api/datasets) "
+           "and use its dataset id instead, or ask the server's admin to add its folder to data_dirs in "
+           "configuration.json")
+
+
+def allowed_path(text, user: dict, what: str) -> Path:
+    """A data file named in the settings, made absolute with symlinks and ../ resolved. Through the API it must lie
+    in an uploaded dataset the user may see, or in one of data_dirs (configuration.json); admins may read other
+    files only with allow_any_path_for_admins. The check comes BEFORE the file is opened, so the message never
+    reveals anything about files outside (SEC-1). The CLI (ingest.py) is not restricted."""
+    p = Path(str(text)).expanduser()
+    p = (p if p.is_absolute() else CODE_ROOT / p).resolve()
+    datasets = DATASETS.resolve()
+    if p.is_relative_to(datasets):
+        rel = p.relative_to(datasets).parts
+        meta = read_json(datasets / rel[0] / "meta.json") if rel else None
+        if not meta or not can_see(user, meta.get("owner")) or Path(meta["path"]).resolve() != p:
+            raise HTTPException(422, f"{what}: uploaded file not found")   # same answer whether it exists or not
+    elif not any(p.is_relative_to(d) for d in DATA_DIRS) and not (
+            user["role"] == "admin" and CONFIG["allow_any_path_for_admins"]):
+        raise HTTPException(422, f"{what}: '{text}' {OUTSIDE}")
+    if not p.is_file():
+        raise HTTPException(422, f"{what}: file not found: {text}. Upload it and use its dataset id")
+    return p
+
+
+def visible_dataset(dataset_id: str, user: dict) -> dict:
+    """meta.json of an uploaded dataset the user may see; 404 otherwise (also for ids in a request body,
+    which the URL middleware never sees)."""
+    meta = read_json(DATASETS / str(dataset_id) / "meta.json") if re.fullmatch(r"ds_[\w-]+", str(dataset_id)) else None
+    if not meta or not can_see(user, meta.get("owner")):
+        raise HTTPException(404, f"dataset '{dataset_id}' not found")
+    return meta
+
+
 def resolve_joins(p: dict, user: dict) -> list:
     """data.joins may name uploaded files by dataset id ("ds_..."): turn them into file paths, check the user may
     see them, and return the column names the joins will add (so forecast / column checks know about them)."""
@@ -397,18 +433,19 @@ def resolve_joins(p: dict, user: dict) -> list:
             continue
         ref = j.get("dataset_id") or (j.get("path") if str(j.get("path", "")).startswith("ds_") else None)
         if ref:
-            meta = read_json(DATASETS / ref / "meta.json")
-            if not meta or not can_see(user, meta.get("owner")):
-                raise HTTPException(422, f"data.joins #{i}: uploaded file '{ref}' not found")
+            try:
+                meta = visible_dataset(ref, user)
+            except HTTPException:
+                raise HTTPException(422, f"data.joins #{i}: uploaded file '{ref}' not found") from None
             j.update(dataset_id=ref, path=meta["path"], label=meta.get("filename"))
             cols = [c["name"] for c in meta["columns"]]
         else:
-            path = Path(j.get("path", ""))
-            path = path if path.is_absolute() else CODE_ROOT / path
-            if not path.exists():
-                raise HTTPException(422, f"data.joins #{i}: file not found: {path}. Upload it and use its dataset id")
+            path = allowed_path(j.get("path", ""), user, f"data.joins #{i}")
             j["path"] = str(path)
-            cols = list(pd.read_csv(path, nrows=0).columns)
+            try:
+                cols = list(pd.read_csv(path, nrows=0).columns)
+            except Exception:
+                raise HTTPException(422, f"data.joins #{i}: '{j['path']}' could not be read as a CSV file") from None
         on = [j["on"]] if isinstance(j.get("on"), str) else list(j.get("on") or [])
         if j.get("duplicates") == "count":
             added.append(f"{j.get('prefix') or ''}count")
@@ -443,9 +480,10 @@ def build_params(req: TrainRequest, who: dict = None) -> dict:
         raise HTTPException(422, "preprocess.extra must be a JSON object")
     p["preprocess"].update(extra)
 
-    joined = resolve_joins(p, who or LOCAL)   # who = the logged-in person (`user` below is their settings)
+    who = who or LOCAL                        # the logged-in person (`user` below is their settings)
+    joined = resolve_joins(p, who)
     if req.dataset_id:
-        meta = dataset_meta(req.dataset_id)
+        meta = visible_dataset(req.dataset_id, who)
         p["data"]["raw_path"] = meta["path"]
         cols = [c["name"] for c in meta["columns"]] + joined
         target = p["data"].get("target")
@@ -465,13 +503,7 @@ def build_params(req: TrainRequest, who: dict = None) -> dict:
             if bad:
                 raise HTTPException(422, f"forecast column(s) {bad} are not columns of this dataset")
     else:
-        raw = Path(p["data"].get("raw_path", ""))
-        if not raw.is_absolute():
-            raw = CODE_ROOT / raw
-        if not raw.exists():
-            raise HTTPException(422, f"data file not found: {raw}. Upload it via POST /api/datasets "
-                                     "and pass dataset_id.")
-        p["data"]["raw_path"] = str(raw)
+        p["data"]["raw_path"] = str(allowed_path(p["data"].get("raw_path", ""), who, "data.raw_path"))
 
     errors = config_errors(p)
     if errors:

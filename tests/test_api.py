@@ -12,20 +12,6 @@ from fastapi.testclient import TestClient
 from conftest import churn_like
 
 
-@pytest.fixture
-def make_client(tmp_path, monkeypatch):
-    def make(**env):
-        for k in [k for k in os.environ if k.startswith("AUTOML_")]:
-            monkeypatch.delenv(k, raising=False)
-        monkeypatch.setenv("AUTOML_CONFIG", str(tmp_path / "no-configuration.json"))   # ignore a local file
-        monkeypatch.setenv("AUTOML_STORAGE", str(tmp_path / "storage"))
-        for k, v in env.items():
-            monkeypatch.setenv(k, v)
-        import app.main
-        return TestClient(importlib.reload(app.main).app)
-    return make
-
-
 def csv_bytes(df):
     return io.BytesIO(df.to_csv(index=False).encode())
 

@@ -6,6 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 
 ### Review 2026-12-14 fixes (see docs/ISSUES.md)
 - **CFG-1:** every runtime setting (storage folder, data folders, host, port, upload limit, parallel jobs, users file, CORS, cleanup, model cache, MLflow, default params file) now comes from one file, `configuration.json` (example: `configuration.example.json`; another file via `AUTOML_CONFIG`). `AUTOML_<KEY>` environment variables still override it. Wrong keys or values stop the server with a plain message. Read by the server, the model server, the scripts and MLflow logging (`src/settings.py`).
+- **SEC-1 (security):** through the API and UI, `data.raw_path` and `data.joins[].path` are accepted only inside an uploaded dataset the user may see or inside `data_dirs` (`configuration.json`, default `data/`), checked after resolving `../` and symbolic links and before the file is opened, so refusals reveal nothing about the file. Admins need `allow_any_path_for_admins`. A `dataset_id` in a training request is now ownership-checked too (before, an editor could train on another editor's upload by id). The CLI is unchanged.
 
 ### Added
 - **Join other files** (`data.joins`, `checks.apply_joins`):

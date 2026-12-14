@@ -1318,7 +1318,7 @@ All endpoints are under `/api`. Full schemas and a "Try it out" button are at `/
 
 | Field | Meaning |
 |---|---|
-| `dataset_id` | From the upload. Sets `data.raw_path` for you. Without it, `params.data.raw_path` must point to a file on the server. |
+| `dataset_id` | From the upload (yours, or any if you are an admin or viewer). Sets `data.raw_path` for you. Without it, `params.data.raw_path` must point to a file inside one of the server's `data_dirs` (`configuration.json`, default `data/`). |
 | `params` | **Same structure as params.yaml**, as JSON. Can be partial. |
 | `params_yaml` | Alternative to `params`: send the YAML text itself (e.g. the contents of a params.yaml). |
 | `merge_defaults` | `true` (default): missing keys are filled from the repo's `params.yaml`. `false`: only what you send is used (the UI does this). |
@@ -1482,7 +1482,7 @@ python scripts/users.py remove asha
 | `editor` | upload, train, predict, put models in use; sees and changes **only their own** datasets and runs |
 | `viewer` | read every run and predict; can't upload, train, delete or change anything |
 
-Other people's items answer 404, so their ids aren't revealed. The top bar shows who is logged in. Use HTTPS (a reverse proxy) when tokens cross a network you don't trust. There is no single sign-on and no self-service password reset: an admin re-runs `users.py add` to issue a new token.
+Other people's items answer 404, so their ids aren't revealed. **File paths in settings** (`data.raw_path`, `data.joins[].path`) are only accepted inside an uploaded dataset you may see, or inside the folders listed in `data_dirs` (after following `../` and symbolic links); anything else is refused without reading it. Admins may read other files only when `allow_any_path_for_admins` is `true`. The command line (`dvc repro`) is not restricted: it reads whatever your `params.yaml` names. The top bar shows who is logged in. Use HTTPS (a reverse proxy) when tokens cross a network you don't trust. There is no single sign-on and no self-service password reset: an admin re-runs `users.py add` to issue a new token.
 
 **Updating the server.** Code in `app/` is read when the server starts: after an update, restart it (or run with `--reload` while developing). The page adds a version number to its scripts, so a normal refresh then gets the new UI. Code in `src/` (the pipeline) is read fresh by every run, so it needs no restart. Restarting **during** a run is safe: each stage runs as its own process, writing to the run's `log.txt` and its exit code to a file, so it keeps running while the server restarts. The new server finds it and follows it again ("adopts" it); nothing is redone. This also covers `--reload` reloading the server when code changes.
 

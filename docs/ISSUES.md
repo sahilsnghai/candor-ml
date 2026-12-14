@@ -21,12 +21,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 
 ### Security and multi-user
 
-### SEC-1 · Critical · Open
+### SEC-1 · Critical · Fixed
 **Problem:** [#1] Through the API, `data.raw_path` and `data.joins[].path` accept any path on the server. Anyone who may train can read any CSV on the machine (and the first line of any text file), including another person's uploaded data.
 **Proof:** Review: a secrets CSV joined by a key column showed `'values': ['sk-live-123456', 'hunter2']` in `GET /api/jobs/<id>/schema`; a join on `/etc/passwd` failed with "Its columns are: ['##']"; training on another editor's file by `raw_path` worked although `GET /api/datasets/<id>` gives 404. Code: `app/main.py` `resolve_joins` and the `else` branch of `build_params`.
-**Fix plan:** One function `allowed_path()` in `app/main.py`: paths are `resolve()`d (symlinks followed) and accepted only inside `storage/datasets/` (and then only when the user may see that dataset) or the project `data/` folder. Admins may use other paths only when `AUTOML_ALLOW_ANY_PATH=1`. Errors for refused paths never show file contents. The CLI is unchanged.
+**Fix plan:** One function `allowed_path()` in `app/main.py`: paths are `resolve()`d (symlinks followed) and accepted only inside `storage/datasets/` (and then only when the user may see that dataset) or the `data_dirs` of `configuration.json` (default `data/`). Admins may use other paths only with `allow_any_path_for_admins: true`. Also found: a `dataset_id` in the body of `/api/train` was not ownership-checked (`visible_dataset()` now checks it). Errors for refused paths never show file contents. The CLI is unchanged.
 **Done when:** API/UI only accept dataset ids the user owns or paths inside the allowed folders; absolute, `../`, symlink, other user's dataset path and `/etc/passwd` are refused with a plain message that shows no file content; admins need the server setting; the CLI still reads local paths.
-**Test:** `tests/test_security.py::test_paths_outside_allowed_folders_are_refused`, `::test_other_users_dataset_by_path_is_refused`, `::test_admin_needs_server_setting_for_other_paths`
+**Test:** `tests/test_security.py::test_paths_outside_allowed_folders_are_refused`, `::test_other_users_dataset_by_path_is_refused`, `::test_admin_needs_server_setting_for_other_paths`, `::test_cli_still_reads_local_paths`
 
 ### SEC-2 · Critical · Open
 **Problem:** [#3] Any editor can promote their run over another person's model name in the registry (the owner then cannot retire it), and anyone can send fake outcomes to any model's `/feedback`.

@@ -1,3 +1,5 @@
+import importlib
+import io
 import os
 import subprocess
 import sys
@@ -52,3 +54,26 @@ def run_pipeline(run_dir: Path, csv: Path, overrides: dict) -> dict:
     return {"metrics": json.loads((run_dir / "reports/metrics.json").read_text()),
             "summary": json.loads((run_dir / "reports/summary.json").read_text()),
             "schema": json.loads((run_dir / "models/schema.json").read_text())}
+
+
+@pytest.fixture
+def make_client(tmp_path, monkeypatch):
+    """A test client of a fresh server (app.main is reloaded) with its own storage folder.
+    env: AUTOML_<KEY>=value settings for this server."""
+    from fastapi.testclient import TestClient
+
+    def make(**env):
+        for k in [k for k in os.environ if k.startswith("AUTOML_")]:
+            monkeypatch.delenv(k, raising=False)
+        monkeypatch.setenv("AUTOML_CONFIG", str(tmp_path / "no-configuration.json"))   # ignore a local file
+        monkeypatch.setenv("AUTOML_STORAGE", str(tmp_path / "storage"))
+        for k, v in env.items():
+            monkeypatch.setenv(k, v)
+        import app.main
+        return TestClient(importlib.reload(app.main).app)
+    return make
+
+
+def upload(client, df, name="d.csv", **kw):
+    return client.post("/api/datasets", files={"file": (name, io.BytesIO(df.to_csv(index=False).encode()), "text/csv")},
+                       **kw)
