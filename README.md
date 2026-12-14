@@ -1240,7 +1240,7 @@ By default only **this computer** can open it (`127.0.0.1`). To let others on yo
 1. **Your data**: drag a CSV in (or pick one uploaded earlier). You see rows, columns, gaps, and a table of every column with examples.
 2. **What do you want to predict?** Pick the target column. The UI:
    - suggests **classification** or **regression** from that column (with examples of each), and lets you change it
-   - pre-ticks ID-like columns to ignore (click a column to toggle)
+   - pre-ticks ID-like columns to ignore: named like an ID (`*_id`, `email`, `phone` …) or text that differs in every row; unique whole numbers are kept (click a column to toggle)
    - warns when one answer is rare and suggests the right score
    - offers a third problem type, **Forecast**, when you want future values of a series (section 6.9)
    - warns in the side panel **before** training when slow models (KNN, RBF-SVM, Gaussian Process, MLP) or class balancing are chosen on more than 50,000 rows, and suggests a quick look

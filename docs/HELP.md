@@ -99,7 +99,7 @@ The page opens in **Step by step** mode. You can switch to **All options** at th
 - One column with the answer.
 - Commas between values (normal CSV).
 
-You see the number of rows and columns, and a table of every column. Columns that look like IDs (customer_id, phone) are marked; they are ignored automatically.
+You see the number of rows and columns, and a table of every column. Columns that look like IDs are marked and ignored automatically: columns named like an ID (customer_id, phone, email) and text codes that differ in every row. A whole-number column is never treated as an ID just because every value is different (it could be a size or a price); untick or tick any column yourself.
 
 **Step 1: What to predict.**
 - Pick the **column to predict**. The tool guesses from names like churn, price, sales.

@@ -102,7 +102,7 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** header-only, empty and binary files → 400; no folder left.
 **Test:** `tests/test_api.py::test_bad_uploads_give_400_and_leave_nothing`
 
-### DATA-5 · Medium · Open
+### DATA-5 · Medium · Fixed
 **Problem:** [#16] An integer column with a unique value in every row (more than 20 rows) is marked as an ID and pre-ignored, including real measurements on small files.
 **Proof:** `app/main.py` `profile`; `form.js:192`.
 **Fix plan:** "Unique in every row" marks an ID only for text columns, or for columns whose name looks like an ID.

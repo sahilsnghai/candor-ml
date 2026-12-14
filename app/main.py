@@ -234,8 +234,9 @@ def profile(df: pd.DataFrame) -> list:
         s = df[c]
         numeric = pd.api.types.is_numeric_dtype(s)
         nunique = int(s.nunique(dropna=True))
-        looks_like_id = bool(ID_NAME.search(str(c))) or (nunique == n and n > 20 and
-                                                          (not numeric or pd.api.types.is_integer_dtype(s)))
+        # an ID: named like one, or TEXT that is different in every row (codes). A whole number that is unique in
+        # every row can be a real measurement (house size on a small file), so it is not pre-ignored (DATA-5)
+        looks_like_id = bool(ID_NAME.search(str(c))) or (nunique == n and n > 20 and not numeric)
         if numeric and nunique > 20:
             suggested = "regression"
         else:

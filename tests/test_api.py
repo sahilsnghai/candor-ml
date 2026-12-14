@@ -253,3 +253,16 @@ def test_bad_uploads_give_400_and_leave_nothing(make_client, tmp_path):
         assert "Traceback" not in r.text and "JSON compliant" not in r.text
     assert "no rows" in c.post("/api/datasets", files={"file": ("h.csv", io.BytesIO(b"a,b\n"), "text/csv")}).text
     assert list((tmp_path / "storage/datasets").iterdir()) == []
+
+
+def test_unique_numbers_are_not_ids(make_client):
+    """DATA-5: a whole-number measurement that happens to be unique in every row (house size on a small file) is a
+    real input, not an ID. IDs are columns NAMED like one, or unique text codes."""
+    c = make_client()
+    n = 60
+    df = pd.DataFrame({"area_sqft": range(1000, 1000 + 7 * n, 7), "customer_id": range(n),
+                       "code": [f"C{i:04d}" for i in range(n)], "rooms": [1, 2, 3] * 20, "price": range(n)})
+    cols = {col["name"]: col for col in upload(c, df).json()["columns"]}
+    assert not cols["area_sqft"]["looks_like_id"] and not cols["price"]["looks_like_id"]
+    assert cols["customer_id"]["looks_like_id"] and cols["code"]["looks_like_id"]
+    assert not cols["rooms"]["looks_like_id"]
