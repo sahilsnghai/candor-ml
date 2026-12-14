@@ -737,7 +737,7 @@ forecast:
   models: [seasonal_naive, ets, lightgbm, chronos_bolt_small, timesfm3]
 ```
 **Why:** national holidays change shopping a lot, and the holiday file has them. The join adds a 1/0 column; because holidays are in the calendar ahead of time, the join is marked `known_in_advance: true` and the column is a "column known in advance". Oil prices are **not** known in advance (nobody knows next week's price), so the oil join keeps the default: the models see past oil prices only. Marking oil as known in advance would let the exam use the real future prices, and the score would look better than your forecasts can be; the tool refuses it. The full file is `examples/store_sales_joined.yaml`.
-**What happened when we tried it:** RMSLE 0.410 with the joins vs 0.409 without, which is the same within noise (see 12.5 for why). A useful lesson: test whether an extra file really helps before keeping it.
+**What happened when we tried it:** RMSLE 0.410 with the joins vs 0.409 without, which is the same within noise (see 12.5 for why). (Re-measured in December 2026 with oil as past-only: 0.4102, the same as when oil was wrongly used as known in advance.) A useful lesson: test whether an extra file really helps before keeping it.
 
 ## 12. Kaggle datasets to practise with
 
@@ -793,7 +793,7 @@ compare: {models: [ridge, rf, et, lightgbm], sort_metric: RMSLE}
 | Run | Test RMSLE (2017-07-31 to 08-15) | vs "repeat last week" | Time |
 |---|---|---|---|
 | `store_nbr + family`, `onpromotion` | **0.409** | 31% better | 11 min |
-| + national holidays + oil prices (joins) | 0.410 | 31% better | 11 min |
+| + national holidays (known in advance) + oil prices (past-only), joins | 0.410 | 31% better | 12 min |
 | Mistake: `store_nbr + onpromotion` as series | 0.96 | 2.4× **worse** | 35 min |
 | Mistake: "How often" = every hour | no score (all empty) | – | 20 min wasted |
 

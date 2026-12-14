@@ -868,7 +868,7 @@ A full real-data config: [`examples/store_sales.yaml`](examples/store_sales.yaml
 - **Wrong frequency:** a "How often" finer than the dates (e.g. hourly for daily data) is refused in the first step, with the right frequency named. If no model can be scored on the backtests, training stops with an explanation.
 - **Duplicate models:** `auto_ets` is the same model as `ets` in AutoGluon 1.6, so it is raced only once.
 
-**Store Sales results** (laptop CPU, 5 models, test = 2017-07-31 to 08-15): RMSLE **0.409** with `onpromotion` only, **0.410** with national holidays and oil prices joined, measured when oil was (wrongly) used as known in advance; see HELP 12.5 for the re-measured number with oil as past-only (no gain either way: the test days have no national holiday, and promotions already explain most changes); both 31% better than repeating last week, about 11 minutes each, TimesFM 3 the best single model. Step-by-step UI walkthrough, including forecasting Kaggle's real test days: [`docs/HELP.md`](docs/HELP.md) section 12.5.
+**Store Sales results** (laptop CPU, 5 models, test = 2017-07-31 to 08-15): RMSLE **0.409** with `onpromotion` only, **0.410** with national holidays (known in advance) and oil prices (past-only) joined (no gain: the test days have no national holiday, and promotions already explain most changes); both 31% better than repeating last week, about 11 minutes each, TimesFM 3 the best single model. Step-by-step UI walkthrough, including forecasting Kaggle's real test days: [`docs/HELP.md`](docs/HELP.md) section 12.5.
 
 ## 7. Examples
 
