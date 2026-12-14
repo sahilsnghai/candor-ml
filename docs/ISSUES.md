@@ -58,12 +58,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** for a locked run no test-derived number appears in `/logs`, `/results`, `/jobs`, `/jobs/{id}`, `/plots`, `/compare`, `/schema`, the bundle zip, `/monitor` or `/predictions`; after unlock they appear.
 **Test:** `tests/test_exam_lock.py::test_locked_run_leaks_nothing`, `::test_unlock_shows_the_exam`, `::test_older_runs_without_exam_keys_are_still_hidden` (fast, fake run), `::test_exam_lock_sweep_real_run` (slow, real run). Note: the exam's row count stays visible (its size, not a score; ingest prints it anyway), and MLflow (opt-in, your own server) still receives test scores.
 
-### EXAM-2 · Medium · Open
+### EXAM-2 · Medium · Fixed (a, b, d; c with DATA-2)
 **Problem:** [CLAUDE.md rule 2] Four places use all rows (including the exam rows) before the split: (a) the UI "Ignore these columns" button acts on a whole-file leak check; (b) free-text columns are detected before the split; (c) join `fill: ffill/bfill` runs over all rows; (d) forecast covariate `bfill` runs before the exam split.
 **Proof:** Review section 5: `app/main.py` `dataset_checks` + `form.js:461`; `src/ingest.py:88`; `src/checks.py:779-780`; `src/forecasting.py:180-182`.
-**Fix plan:** (a) the UI check is labelled a whole-file preview, and its button now turns on `leakage_check: drop` so ingest decides again on the training rows; (b) free text is detected on the training rows after the split; (c) join fill runs after the split, separately on train and test, never backwards (DATA-2); (d) covariate gaps are filled forward only, per series, with leading gaps → 0, so exam values never reach training rows.
+**Fix plan:** (a) the UI check is labelled a whole-file preview, and its button now turns on `leakage_check: drop` so ingest decides again on the training rows; (b) free text is detected on the training rows after the split; (c) join `ffill` becomes an "as of" lookup in the joined file itself (its last known value at or before each row's key), so no row of your table, exam rows included, is used to fill another (DATA-2); (d) covariate gaps are filled forward only, per series, with leading gaps → 0, so exam values never reach training rows.
 **Done when:** each decision is made from training rows only; changing only exam rows does not change it.
-**Test:** `tests/test_test_rows.py::test_free_text_decided_on_train_rows`, `::test_join_fill_never_uses_test_rows`, `tests/test_forecast.py::test_covariate_gaps_never_filled_from_the_future`, `tests/test_api.py::test_ui_leak_button_defers_to_training_rows`
+**Test:** `tests/test_ui.py::test_leak_button_lets_the_training_rows_decide` (a), `tests/test_test_rows.py::test_free_text_decided_on_train_rows`, `::test_free_text_still_found_and_dropped_from_both_parts` (b), `tests/test_joins.py::test_join_fill_never_uses_table_rows` (c), `tests/test_forecast.py::test_covariate_gaps_never_filled_from_the_future` (d)
 
 ### EXAM-3 · Low · Open
 **Problem:** [#19] No warning for tiny exams: 2 test rows gave AUC 1.0 / F1 0.0 with no warning.

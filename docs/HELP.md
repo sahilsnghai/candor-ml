@@ -290,7 +290,7 @@ The cut-off only moves away from 50% when it **clearly and reliably** helps: it 
 | How often is there a value? (`forecast.freq`) | detect | Every hour / day / week / month... **Leave it on "Detect automatically"** unless detection fails. Never pick something finer than your dates (e.g. "Every hour" for daily sales): that makes 23 of every 24 steps empty. The tool stops at once and tells you the right one. A coarser choice (weekly for daily data) adds the days up into weeks. |
 | Models to race (`forecast.models`) | 5 models | See [6.3](#63-forecasting-models) |
 | Score that picks the winner (`forecast.metric`) | MASE | MASE below 1 = better than "repeat the last season". RMSLE for many series of very different sizes (used by sales competitions). |
-| Columns known in advance (`forecast.covariates`) | none | Number columns you also know for the future: planned price, promotion 0/1, holiday 0/1. They can come from other files (5.12). Gaps are filled with the last known value. |
+| Columns known in advance (`forecast.covariates`) | none | Number columns you also know for the future: planned price, promotion 0/1, holiday 0/1. They can come from other files (5.12). Gaps are filled with the last known value of that series (never a later one); empty values before the first known one become 0, with a note. |
 | Allow a team of models (`forecast.ensemble`) | on | A weighted mix of the best models |
 | Past periods to test on (`forecast.backtest_windows`) | 2 | How many past periods the race is judged on. More = more reliable, slower, needs longer series. |
 | Several rows for the same time (`forecast.aggregate`) | mean | Average, add up, or keep the last |

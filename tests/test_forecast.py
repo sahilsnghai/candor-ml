@@ -117,3 +117,16 @@ def test_frequency_finer_than_the_dates_is_refused(tmp_path):
     if "optional time-series libraries" in r.stderr:
         pytest.skip("timeseries extra not installed")
     assert r.returncode == 1 and "is set to 'h', but your dates are about one per 'D'" in r.stderr
+
+
+def test_covariate_gaps_never_filled_from_the_future():
+    """EXAM-2d: gaps in a known-in-advance column are filled with the LAST known value only. A backward fill would
+    copy later (exam-period) values into earlier training rows. Leading gaps become 0, with a note."""
+    from forecasting import prepare
+    days = pd.date_range("2024-01-01", periods=10).astype(str)
+    price = [None, None, 5, None, 6, 6, None, 7, 9, None]
+    df = pd.DataFrame({"date": days, "sales": range(10), "price": price})
+    notes = []
+    out = prepare(df, {"data": {"target": "sales"}, "forecast": {"time_column": "date", "covariates": ["price"]}}, notes)
+    assert list(out["price"]) == [0, 0, 5, 5, 6, 6, 6, 7, 9, 9]
+    assert any("price" in n and "0" in n for n in notes)

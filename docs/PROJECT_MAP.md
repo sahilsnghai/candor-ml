@@ -14,8 +14,8 @@ Where everything lives and how the pieces talk to each other. Last checked again
   files)       │  apply_joins()      columns from other files (data.joins)
                │  clean, drop columns (sensitive columns kept aside first)
                │  sample_rows()      optional quick look (data.sample_rows)
-               │  find_free_text()   drop / keep / pass on as text_features
                │  split_data()       random | group | time
+               │  find_free_text()   on TRAIN rows: drop / keep / pass on as text_features
                │  leakage_report()   on TRAIN rows only
                ▼
             src/train.py ──► models/model.pkl, schema.json (+ joins, feature stats), background.csv,
@@ -41,7 +41,7 @@ The same three stage scripts hand over to `src/forecasting.py` at the top, and w
 ```
  raw CSV ──► ingest.py → forecasting.ingest()
  (+ joined     │  apply_joins() → prepare(): one row per series per time step, duplicates aggregated,
-  files)       │                 covariate gaps filled per series
+  files)       │                 covariate gaps filled forward per series (leading gaps → 0)
                │  frequency: forecast.freq, else AutoGluon's check, else guess_freq() (most common step);
                │             a chosen freq finer than the dates is refused (_step)
                │  gaps filled; short series dropped; loud warnings (mass merging, > 30% empty, early-ending series)

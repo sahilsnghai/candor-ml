@@ -177,9 +177,13 @@ def prepare(df: pd.DataFrame, p: dict, notes: list) -> pd.DataFrame:
                      "(forecast.aggregate)")
         out = out.groupby([ID, TS], as_index=False).agg(how)
     out = out.sort_values([ID, TS]).reset_index(drop=True)
-    for c in covs:   # gaps in a known-in-advance column: last known value, then next, then 0
-        if out[c].isna().any():
-            out[c] = out.groupby(ID)[c].transform(lambda s: s.ffill().bfill()).fillna(0)
+    for c in covs:   # gaps in a known-in-advance column: the last known value of that series (never a later one:
+        if out[c].isna().any():   # that would copy exam-period values into training rows, EXAM-2d)
+            out[c] = out.groupby(ID)[c].ffill()
+            lead = int(out[c].isna().sum())
+            if lead:
+                notes.append(f"'{c}': {lead} empty value(s) before its first known value were set to 0")
+                out[c] = out[c].fillna(0)
     return out
 
 

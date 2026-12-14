@@ -81,25 +81,7 @@ if d.get("sample_rows"):
         notes.append(note)
         print(f"  note: {note}")
 
-# 5. free text (comments, descriptions): as categories every sentence becomes its own value,
-#    which the model can't learn from and which slows everything down
-text_action = d.get("free_text", "drop")
-skip = {target, group_col, time_col}
-free_text = find_free_text(df, [c for c in df.columns if c not in skip])
-text_cols = [t["column"] for t in free_text]
-if text_cols:
-    if text_action == "drop":
-        df = df.drop(columns=text_cols)
-        notes.append(f"removed free-text column(s) {text_cols}: sentences can't be used as categories "
-                     "(data.free_text: use turns them into word counts instead)")
-    elif text_action == "use":
-        notes.append(f"free-text column(s) {text_cols} are turned into word counts (TF-IDF)")
-    else:
-        notes.append(f"free-text column(s) {text_cols} kept as categories (data.free_text: keep); "
-                     "this rarely helps")
-    print(f"  note: {notes[-1]}")
-
-# 6. split
+# 5. split
 try:
     train, test, split_notes = split_data(
         df, target, b["task"], method=split, test_size=d["test_size"],
@@ -110,6 +92,25 @@ except ValueError as e:
 for n in split_notes:
     print(f"  note: {n}")
 notes += split_notes
+
+# 6. free text (comments, descriptions): as categories every sentence becomes its own value,
+#    which the model can't learn from and which slows everything down.
+#    Decided on the TRAINING rows only (CLAUDE.md rule 2), then applied to both parts.
+text_action = d.get("free_text", "drop")
+skip = {target, group_col, time_col}
+free_text = find_free_text(train, [c for c in train.columns if c not in skip])
+text_cols = [t["column"] for t in free_text]
+if text_cols:
+    if text_action == "drop":
+        train, test = train.drop(columns=text_cols), test.drop(columns=text_cols)
+        notes.append(f"removed free-text column(s) {text_cols}: sentences can't be used as categories "
+                     "(data.free_text: use turns them into word counts instead)")
+    elif text_action == "use":
+        notes.append(f"free-text column(s) {text_cols} are turned into word counts (TF-IDF)")
+    else:
+        notes.append(f"free-text column(s) {text_cols} kept as categories (data.free_text: keep); "
+                     "this rarely helps")
+    print(f"  note: {notes[-1]}")
 
 # 7. leakage check - on TRAIN rows only, so the test set stays untouched
 action = d.get("leakage_check", "warn")

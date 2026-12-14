@@ -756,6 +756,9 @@ RESULT_HELP = {
     "drift": "Values far from what the model saw in training. It still predicts, but for those rows "
              "it is guessing outside its experience. Check units, typos and whether the data source changed.",
     "tuning": "When several models are fine-tuned, the best one after tuning wins, even if it was not first before.",
+    "leakage_preview": "This quick check looked at every row of the file, including the rows kept aside for the final "
+                       "exam, so it is only a preview. The real check runs again on the training rows only when "
+                       "training starts; 'Remove columns that leak' lets that check decide.",
     "leakage": "These columns predict the answer almost perfectly on their own. That usually means they are "
                "recorded after the outcome. If so, ignore them and train again.",
     "classification_metrics": {

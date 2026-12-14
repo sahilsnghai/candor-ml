@@ -130,3 +130,15 @@ def test_join_editor_and_exclusive_pickers(page, tmp_path):
     page.click(".tab[data-tab=json]")
     js = page.text_content("#code")
     assert '"joins"' in js and '"oil"' in js
+
+
+def test_leak_button_lets_the_training_rows_decide(page, tmp_path):
+    """EXAM-2a: the whole-file leak check is only a preview; its button must not pick columns itself."""
+    csv = tmp_path / "leaky.csv"
+    churn_like(500, leak=True).to_csv(csv, index=False)
+    page.set_input_files("#file", str(csv))
+    page.get_by_text("preview on the whole file").wait_for(timeout=30000)
+    page.click("#leak-ignore")
+    page.get_by_text("checked on the training rows").first.wait_for()
+    assert page.evaluate("S.form['data.leakage_check']") == "drop"
+    assert "refund_amount" not in (page.evaluate("S.form['data.drop_columns']") or [])

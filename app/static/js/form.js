@@ -281,9 +281,14 @@ function leakCallout() {
   const ignored = new Set(S.form["data.drop_columns"] || []);
   const sus = r.columns.filter((c) => c.suspicious && !ignored.has(c.column));
   if (!sus.length) return `<div class="callout good small">✔ No single column gives away the answer (best one alone: ${r.columns[0] ? `${esc(r.columns[0].column)}, ${r.columns[0].metric} ${fmt(r.columns[0].score)}` : "–"}).</div>`;
-  return `<div class="callout bad"><b>⚠ Possible leak:</b> ${sus.map((c) => `<b>${esc(c.column)}</b> (${c.metric} ${fmt(c.score)})`).join(", ")} predict${sus.length === 1 ? "s" : ""} “${esc(r.target)}” almost perfectly on ${sus.length === 1 ? "its" : "their"} own.
+  const dropping = S.form["data.leakage_check"] === "drop";
+  // a preview on the whole file (exam rows included): the real decision is made again on the training rows only
+  return `<div class="callout bad"><b>⚠ Possible leak (preview on the whole file):</b> ${sus.map((c) => `<b>${esc(c.column)}</b> (${c.metric} ${fmt(c.score)})`).join(", ")} predict${sus.length === 1 ? "s" : ""} “${esc(r.target)}” almost perfectly on ${sus.length === 1 ? "its" : "their"} own.
     ${esc(S.options.result_help.leakage)}
-    <div style="margin-top:6px"><button class="btn btn-sm" id="leak-ignore">Ignore ${sus.length === 1 ? "this column" : "these columns"}</button></div></div>`;
+    <div class="small muted" style="margin-top:4px">${esc(S.options.result_help.leakage_preview)}</div>
+    <div style="margin-top:6px">${dropping ? `<span class="tag">✔ Leaking columns will be removed, checked on the training rows</span>`
+      : `<button class="btn btn-sm" id="leak-ignore">Remove columns that leak (checked on the training rows)</button>`}
+      or tick ${sus.length === 1 ? "it" : "them"} under “Ignore these columns” yourself if you know ${sus.length === 1 ? "it is" : "they are"} recorded after the outcome.</div></div>`;
 }
 
 // Data report from the same server check (UX-2)
@@ -457,11 +462,9 @@ function bindForm() {
     renderForm();
   }));
   const li = $("#leak-ignore", area);
-  if (li) li.onclick = () => {
-    const sus = S.leak.data.columns.filter((c) => c.suspicious).map((c) => c.column);
-    S.form["data.drop_columns"] = [...new Set([...(S.form["data.drop_columns"] || []), ...sus])];
-    renderForm();
-  };
+  // EXAM-2: the preview above used every row, exam rows too, so it must not pick the columns itself.
+  // The pipeline repeats the check on the training rows and drops what leaks there (data.leakage_check: drop).
+  if (li) li.onclick = () => { S.form["data.leakage_check"] = "drop"; S.preset = null; renderForm(); };
   const adv = $("#adv", area);
   if (adv) adv.onchange = (e) => { S.advanced = e.target.checked; renderForm(); };
   area.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = (e) => {
