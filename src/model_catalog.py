@@ -47,3 +47,55 @@ def model_errors(task: str, models, exclude, model_params) -> list:
         errors.append(f"compare.models: {missing} need(s) an extra install: uv sync --extra extra-models "
                       "(or remove them from the list)")
     return errors
+
+
+# Setting names these libraries accept besides their scikit-learn get_params() names. LightGBM lists its own
+# aliases; XGBoost passes unknown names to its booster and only warns that they "are not used", so its booster
+# parameters are listed here (https://xgboost.readthedocs.io/en/stable/parameter.html).
+XGBOOST_BOOSTER = {
+    "eta", "gamma", "min_split_loss", "lambda", "alpha", "max_leaves", "max_bin", "tree_method", "sketch_eps",
+    "colsample_bytree", "colsample_bylevel", "colsample_bynode", "subsample", "sampling_method", "seed", "nthread",
+    "updater", "refresh_leaf", "process_type", "grow_policy", "num_parallel_tree", "monotone_constraints",
+    "interaction_constraints", "max_cat_to_onehot", "max_cat_threshold", "scale_pos_weight", "base_score",
+    "eval_metric", "seed_per_iteration", "disable_default_eval_metric", "verbosity", "multi_strategy",
+    "max_delta_step", "min_child_weight", "lambda_bias", "device", "objective", "num_class",
+}
+
+
+def _valid_settings(model: str, task: str):
+    """All setting names the library accepts for `model`, or None if it isn't one of the free-form ones."""
+    import inspect
+    if model == "lightgbm":
+        import lightgbm
+        from lightgbm.basic import _ConfigAliases
+        names = set(lightgbm.LGBMClassifier().get_params())
+        for canonical, aliases in _ConfigAliases._get_all_param_aliases().items():
+            names |= {canonical, *aliases}
+        return names
+    if model == "xgboost":
+        import xgboost
+        return set(xgboost.XGBClassifier().get_params()) | XGBOOST_BOOSTER
+    if model == "catboost":
+        import catboost
+        cls = catboost.CatBoostClassifier if task == "classification" else catboost.CatBoostRegressor
+        return set(inspect.signature(cls.__init__).parameters) - {"self"}
+    return None
+
+
+def param_errors(task: str, model_params) -> list:
+    """VAL-2: unknown setting names for LightGBM / XGBoost / CatBoost (they would be ignored, or fail late).
+    Other models are checked against get_params() by train.py, which needs PyCaret's model classes."""
+    import difflib
+    errors = []
+    for model, settings in (model_params or {}).items() if isinstance(model_params, dict) else []:
+        if model not in ("lightgbm", "xgboost", "catboost") or not isinstance(settings, dict):
+            continue
+        if model in OPTIONAL and importlib.util.find_spec(OPTIONAL[model]) is None:
+            continue
+        valid = _valid_settings(model, task)
+        for name in [k for k in settings if k not in valid]:
+            close = difflib.get_close_matches(name, valid, n=1)
+            hint = f" Did you mean '{close[0]}'?" if close else ""
+            errors.append(f"compare.model_params.{model}: unknown setting '{name}'.{hint} "
+                          f"Valid settings: {sorted(valid)[:60]}{' ...' if len(valid) > 60 else ''}")
+    return errors

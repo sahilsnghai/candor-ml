@@ -619,7 +619,7 @@ compare:
 
 **Rules:**
 - A model in `model_params` must also be in `compare.models`, or the run is rejected with a clear message.
-- Setting names are the real library names (`n_estimators`, not "trees"). A wrong name stops the run and lists every valid name for that model.
+- Setting names are the real library names (`n_estimators`, not "trees"). A wrong name stops the run and lists every valid name for that model. For LightGBM, XGBoost and CatBoost this is checked before training starts, with a "did you mean" hint (`num_leavs` → `num_leaves`); their documented aliases are accepted (LightGBM: `feature_fraction`, `min_data_in_leaf`, …; XGBoost: `eta`, `lambda`, `alpha`, …). Before, LightGBM and XGBoost silently ignored a misspelt name.
 - `null` means "no limit" / "none" (e.g. `max_depth: null`).
 
 **In the UI:** section **4. Models and score → Model settings (optional)**, switch **on**. Each ticked model gets its own box with its main settings. Every setting comes with a plain explanation and what happens when you raise or lower it. Leave a box empty to keep the default. Tick **Show advanced options** to get an "Other settings (JSON)" box per model for any setting not listed.

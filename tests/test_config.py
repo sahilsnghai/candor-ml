@@ -96,3 +96,18 @@ def test_model_catalog_matches_pycaret():
         pc.setup(pd.DataFrame({"a": np.arange(40.0), "y": [0, 1] * 20}), target="y", session_id=1, verbose=False,
                  html=False)
         assert set(pc.models().index) == set(MODELS[task]), task
+
+
+def test_lightgbm_typo_refused():
+    """VAL-2: LightGBM / XGBoost ignore unknown settings (a typo silently changes nothing); they are refused."""
+    p = copy.deepcopy(BASE)
+    p["compare"]["model_params"] = {"lightgbm": {"num_leavs": 3000}}
+    errs = " ".join(config_errors(p))
+    assert "num_leavs" in errs and "num_leaves" in errs                       # names the closest valid one
+    p["compare"]["model_params"] = {"lightgbm": {"feature_fraction": 0.8, "min_data_in_leaf": 5, "num_leaves": 31}}
+    assert config_errors(p) == []                                              # documented aliases are fine
+    p["compare"]["models"] = ["lr", "xgboost", "catboost"]
+    p["compare"]["model_params"] = {"xgboost": {"eta": 0.1, "max_depth": 4, "colsample_bytre": 0.5},
+                                    "catboost": {"depth": 6, "iteratons": 100}}
+    errs = " ".join(config_errors(p))
+    assert "'colsample_bytre'" in errs and "'iteratons'" in errs and "setting 'eta'" not in errs

@@ -169,7 +169,7 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** each case is refused before training with a plain message.
 **Test:** `tests/test_config.py::test_unknown_model_ids_refused`, `::test_no_model_trained_message_names_the_cause`, `::test_model_catalog_matches_pycaret` (slow), `tests/test_api.py::test_data_problems_caught_before_training`, `tests/test_checks_review.py::test_data_errors`
 
-### VAL-2 · Low · Open
+### VAL-2 · Low · Fixed
 **Problem:** [#18] Wrong LightGBM / XGBoost / CatBoost settings (`num_leavs`) are silently ignored.
 **Proof:** Review: `{"lightgbm": {"num_leavs": 3000}}` completed.
 **Fix plan:** Check against the estimator's `get_params()` plus a documented alias list; unknown names stop with the valid list.

@@ -101,8 +101,9 @@ def config_errors(p: dict) -> list:
     models = cmp_.get("models")
     if models is not None and (not isinstance(models, list) or len(models) == 0):
         errors.append("compare.models must be a non-empty list, or null for all models")
-    from model_catalog import model_errors   # VAL-1: unknown ids are refused here, not skipped during training
+    from model_catalog import model_errors, param_errors   # VAL-1/VAL-2: refused here, not ignored in training
     errors += model_errors(task, models, cmp_.get("exclude"), cmp_.get("model_params"))
+    errors += param_errors(task, cmp_.get("model_params"))
     mp = cmp_.get("model_params")
     if mp is not None:
         if not isinstance(mp, dict) or not all(isinstance(v, dict) for v in mp.values()):

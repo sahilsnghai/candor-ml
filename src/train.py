@@ -164,7 +164,7 @@ if unknown:   # the settings check refuses unknown ids; this only happens if a m
 # ---- optional per-model settings (compare.model_params) ----
 internal = pc.models(internal=True)
 model_params = {m: dict(v) for m, v in (cmp_.get("model_params") or {}).items() if v}
-FREE_KWARGS = {"lightgbm", "xgboost", "catboost"}   # these accept extra/alias settings
+FREE_KWARGS = {"lightgbm", "xgboost", "catboost"}   # alias settings: checked by model_catalog.param_errors
 for m, prm in model_params.items():
     if m not in internal.index or m in FREE_KWARGS:
         continue
