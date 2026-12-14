@@ -130,3 +130,25 @@ def test_covariate_gaps_never_filled_from_the_future():
     out = prepare(df, {"data": {"target": "sales"}, "forecast": {"time_column": "date", "covariates": ["price"]}}, notes)
     assert list(out["price"]) == [0, 0, 5, 5, 6, 6, 6, 7, 9, 9]
     assert any("price" in n and "0" in n for n in notes)
+
+
+def test_joined_columns_are_past_only_unless_known_in_advance():
+    """ML-6: a column joined from another file is only a 'known in advance' input when its join says so;
+    otherwise it is used as past-only information (never its future values)."""
+    from forecasting import joined_roles
+    joined = {"oil": False, "is_holiday": True, "transactions": False}
+    bad, past = joined_roles(["onpromotion", "is_holiday", "oil"], joined)
+    assert bad == ["oil"] and past == ["transactions"]
+    bad, past = joined_roles(["onpromotion", "is_holiday"], joined)
+    assert bad == [] and past == ["oil", "transactions"]
+    # the settings check catches it already when the join lists its columns
+    p = copy.deepcopy(BASE)
+    p["base"]["task"] = "forecast"
+    p["data"].update(target="sales", joins=[{"path": "oil.csv", "on": ["date"], "columns": ["oil"]},
+                                            {"path": "hol.csv", "on": ["date"], "columns": [], "indicator": "is_holiday",
+                                             "known_in_advance": True}])
+    p["forecast"].update(time_column="date", covariates=["oil", "is_holiday"], models=["ets"])
+    errs = " ".join(config_errors(p))
+    assert "'oil'" in errs and "known_in_advance" in errs and "is_holiday" not in errs
+    p["data"]["joins"][0]["known_in_advance"] = "yes"
+    assert any("known_in_advance must be true or false" in e for e in config_errors(p))

@@ -209,7 +209,8 @@ def test_joins_by_uploaded_dataset_id_and_joined_columns_count(make_client, tmp_
     hol = upload(c, pd.DataFrame({"date": ["2024-01-01"], "kind": ["Holiday"]})).json()["dataset_id"]
     body = {"dataset_id": main, "merge_defaults": True, "params": {
         "base": {"task": "forecast"}, "data": {"target": "sales",
-                                               "joins": [{"path": hol, "on": ["date"], "columns": [], "indicator": "is_holiday"}]},
+                                               "joins": [{"path": hol, "on": ["date"], "columns": [], "indicator": "is_holiday",
+                                                          "known_in_advance": True}]},
         "forecast": {"time_column": "date", "covariates": ["is_holiday"], "models": ["ets"]}}}
     r = c.post("/api/params/validate", json=body)
     assert r.status_code == 200, r.text

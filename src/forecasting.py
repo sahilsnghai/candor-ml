@@ -111,6 +111,10 @@ def config_errors(p: dict) -> list:
         errors.append(f"{both} can't be a series column AND a column known in advance. A series column says WHICH "
                       "series a row belongs to (store, product); a known-in-advance column is a number that changes "
                       "over time (promotions, price). Remove it from one of the two lists")
+    from checks import joined_columns_static
+    bad, _ = joined_roles(cov if isinstance(cov, list) else [], joined_columns_static(p.get("data", {}).get("joins")))
+    if bad:
+        errors.append(not_known_error(bad))
     if f.get("time_column") and (f.get("time_column") in ids_ or f.get("time_column") in (cov if isinstance(cov, list) else [])):
         errors.append("the date column can't also be a series column or a column known in advance")
     if idc is not None and not (isinstance(idc, str) or (isinstance(idc, list) and all(isinstance(c, str) for c in idc))):
@@ -119,6 +123,28 @@ def config_errors(p: dict) -> list:
     if f.get("time_column") == target or target in id_columns(idc if isinstance(idc, (str, list)) else None):
         errors.append("forecast.time_column / id_column cannot be the target column")
     return errors
+
+
+NOT_KNOWN = ("{cols} {verb} from a joined file that is not marked known_in_advance, so {it} can't be a column "
+             "known in advance: the exam (and every backtest) would use the real future values, which you don't "
+             "have when you forecast (e.g. tomorrow's oil price). Remove {it} from forecast.covariates: {it} is then "
+             "used as past-only information. Mark the join known_in_advance: true (in the form: tick 'known in "
+             "advance' on the joined file) only if you really know these values ahead (holidays, planned promotions)")
+
+
+def joined_roles(covs: list, joined: dict) -> tuple:
+    """ML-6. joined = {column: known_in_advance} of the columns added by data.joins.
+    Returns (bad, past): covariates that come from a join NOT known in advance (refused), and the other joined
+    columns of such joins, which are passed to the models as past-only information."""
+    bad = [c for c in covs if c in joined and not joined[c]]
+    past = [c for c, known in joined.items() if not known and c not in covs]
+    return bad, past
+
+
+def not_known_error(bad: list) -> str:
+    one = len(bad) == 1
+    return NOT_KNOWN.format(cols=", ".join(f"'{c}'" for c in bad), it="it" if one else "they",
+                            verb="comes" if one else "come")
 
 
 def _ag():
@@ -148,8 +174,9 @@ def id_columns(id_col) -> list:
     return [] if not id_col else [id_col] if isinstance(id_col, str) else list(id_col)
 
 
-def prepare(df: pd.DataFrame, p: dict, notes: list) -> pd.DataFrame:
-    """Raw table -> long format (item_id, timestamp, target, covariates), one row per series per time."""
+def prepare(df: pd.DataFrame, p: dict, notes: list, past: list = None) -> pd.DataFrame:
+    """Raw table -> long format (item_id, timestamp, target, covariates, past-only columns), one row per series per
+    time. past: number columns known only up to now (joined, not known in advance, ML-6); text ones are skipped."""
     target, time_col, id_col, covs = _cols(p)
     f = p.get("forecast") or {}
     ids = id_columns(id_col)
@@ -166,6 +193,16 @@ def prepare(df: pd.DataFrame, p: dict, notes: list) -> pd.DataFrame:
         out[c] = pd.to_numeric(df[c], errors="coerce")
         if out[c].isna().all():
             raise ValueError(f"covariate '{c}' must be a number column (e.g. price, 0/1 for holiday)")
+    text = []
+    for c in past or []:
+        v = pd.to_numeric(df[c], errors="coerce") if c in df.columns else None
+        if v is None or v.notna().sum() < 0.5 * df[c].notna().sum() or v.isna().all():
+            text.append(c)
+        else:
+            out[c] = v
+    if text:
+        notes.append(f"joined column(s) {text} are not numbers, so forecasts can't use them")
+    covs = covs + [c for c in past or [] if c not in text]   # filled the same way below
     bad = int(out[TS].isna().sum())
     if bad:
         notes.append(f"removed {bad} rows whose '{time_col}' could not be read as a date")
@@ -249,11 +286,20 @@ def ingest(p: dict):
     df = pd.read_csv(ROOT / p["data"]["raw_path"])
     print(f"Loaded {df.shape[0]} rows x {df.shape[1]} columns from {p['data']['raw_path']}")
     notes, warnings = [], []
+    joined = {}   # column -> known in advance? (data.joins)
     try:
         if p["data"].get("joins"):
-            df = apply_joins(df, p["data"]["joins"], base_dir=ROOT, notes=notes, dayfirst=bool(p["data"].get("dayfirst")))
+            df = apply_joins(df, p["data"]["joins"], base_dir=ROOT, notes=notes, dayfirst=bool(p["data"].get("dayfirst")),
+                             added=joined)
+        bad, past = joined_roles(covs, joined)
+        if bad:   # ML-6: never feed real future values of e.g. oil prices into the exam
+            raise ValueError(not_known_error(bad))
+        past = [c for c in past if c not in (target, time_col, *id_columns(id_col))]
         rows_before = len(df)
-        long = prepare(df, p, notes)
+        long = prepare(df, p, notes, past=past)
+        past = [c for c in past if c in long.columns]
+        if past:
+            notes.append(f"joined column(s) {past} are used as past-only information (not known in advance)")
     except ValueError as e:
         fail(str(e))
     merged = rows_before - len(long)
@@ -311,6 +357,7 @@ def ingest(p: dict):
     test.reset_index().to_csv(out / "test.csv", index=False)
     t = train.index.get_level_values(TS)
     checks = {"task": "forecast", "split": "time", "freq": freq, "horizon": h, "series": int(tsdf.num_items),
+              "past_covariates": past,
               "rows": int(len(tsdf)), "train_end": str(t.max()), "split_notes": notes + [
                   f"{tsdf.num_items} series, one value per '{freq}'. The last {h} steps of every series "
                   f"({_period(test)}) are the exam; everything before is for training"],
@@ -399,12 +446,15 @@ def train(p: dict):
     summary["winner"] = {"id": best, "name": friendly(best)}
     summary["final_model"] = friendly(best)
     summary["stages"]["compare"] = {metric: float(board.loc[best, metric])} if best in board.index else {}
+    past = list(checks.get("past_covariates") or [])
     summary["forecast"] = {"horizon": checks["horizon"], "freq": checks["freq"], "series": checks["series"],
-                           "models": models, "covariates": covs, "backtest_windows": int(f.get("backtest_windows", 2))}
+                           "models": models, "covariates": covs, "past_covariates": past,
+                           "backtest_windows": int(f.get("backtest_windows", 2))}
     json.dump({"model": friendly(best), "params": {"autogluon_name": best}}, open(reports / "best_model.json", "w"),
               indent=2)
     schema = {"task": "forecast", "target": target, "time_column": time_col, "id_column": id_col,
-              "covariates": covs, "freq": checks["freq"], "horizon": checks["horizon"], "features": [],
+              "covariates": covs, "past_covariates": past, "freq": checks["freq"], "horizon": checks["horizon"],
+              "features": [],
               "threshold": None, "joins": resolved_joins(p["data"].get("joins")), "dayfirst": bool(p["data"].get("dayfirst"))}
     json.dump(schema, open(ROOT / "models/schema.json", "w"), indent=2)
     (reports / "plots").mkdir(exist_ok=True)
@@ -520,7 +570,7 @@ def predict_future(p: dict, schema: dict, df: pd.DataFrame) -> pd.DataFrame:
     notes = []
     if schema.get("joins"):
         df = apply_joins(df, schema["joins"], notes=notes, dayfirst=bool(schema.get("dayfirst")))
-    long = prepare(df, p, notes)
+    long = prepare(df, p, notes, past=schema.get("past_covariates") or [])
     future = long[long[target].isna()]
     hist = long[long[target].notna()]
     if hist.empty:

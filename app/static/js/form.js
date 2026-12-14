@@ -418,8 +418,10 @@ function renderField(f) {
     const sel = new Set(v || []);
     // a column can't be in two roles (e.g. a series column AND a column known in advance)
     const taken = new Set((f.exclude || []).flatMap((k) => [].concat(S.form[k] || [])));
-    const cols = allColumns().filter((c) => c !== S.form["data.target"] && !taken.has(c));
-    input = `<div class="col-chips">${cols.map((c) => `<span class="col-chip pick ${sel.has(c) ? "checked" : ""}" data-list="${f.key}" data-col="${esc(c)}">${esc(c)}</span>`).join("")}</div>`;
+    // ML-6: joined columns that are not known in advance are past-only information, never "known in advance"
+    const pastOnly = f.key === "forecast.covariates" ? new Set(joinedColumns(true)) : new Set();
+    const cols = allColumns().filter((c) => c !== S.form["data.target"] && !taken.has(c) && !pastOnly.has(c));
+    input = `${pastOnly.size ? `<div class="small muted">Columns from joined files not marked “known in advance” (${[...pastOnly].map(esc).join(", ")}) are used as past-only information automatically.</div>` : ""}<div class="col-chips">${cols.map((c) => `<span class="col-chip pick ${sel.has(c) ? "checked" : ""}" data-list="${f.key}" data-col="${esc(c)}">${esc(c)}</span>`).join("")}</div>`;
   } else if (f.type === "model_params") {
     input = renderModelParams(f);
   } else if (f.type === "json") {
@@ -526,8 +528,8 @@ function bindForm() {
 
 // ---------------------------------------------------------------- joins: columns from other files
 S.joinMeta = S.joinMeta || {};   // dataset id -> its meta (columns), loaded when picked
-function joinedColumns() {
-  return (S.form["data.joins"] || []).flatMap((j) => {
+function joinedColumns(onlyNotKnown) {
+  return (S.form["data.joins"] || []).filter((j) => !onlyNotKnown || !j.known_in_advance).flatMap((j) => {
     const meta = S.joinMeta[j.dataset_id];
     if (!meta) return [];
     const on = j.on || [];
@@ -561,7 +563,10 @@ function renderJoins(f) {
           <label class="small">Add a 1/0 column "has a match" named <input type="text" data-join="${i}" data-jk="indicator" value="${esc(j.indicator || "")}" placeholder="e.g. is_holiday"></label>
           <label class="small">Prefix for new columns <input type="text" data-join="${i}" data-jk="prefix" value="${esc(j.prefix || "")}" placeholder="e.g. holiday_"></label>
           <label class="small">Only rows where (JSON) <input type="text" class="mono" data-join="${i}" data-jk="where" value="${esc(j.where ? JSON.stringify(j.where) : "")}" placeholder='{"locale": "National"}'></label>
-        </div>` : ""}
+        </div>
+        ${S.task === "forecast" ? `<label class="small" style="display:block;margin-top:6px"><input type="checkbox" data-join-kia="${i}" ${j.known_in_advance ? "checked" : ""}>
+          Known in advance: I also know these values for the future days I forecast (holidays, planned promotions)</label>
+          <div class="small muted">Not ticked: used as past-only information (e.g. oil prices, transactions), which is the safe choice.</div>` : ""}` : ""}
     </div>`;
   }).join("");
   return `${rows}<div class="row" style="margin-top:8px"><button class="btn btn-sm" data-join-add>+ Join a file</button>
@@ -583,6 +588,19 @@ function bindJoins(area) {
     const j = list()[Number(c.dataset.joinOn)], on = new Set(j.on || []);
     on.has(c.dataset.col) ? on.delete(c.dataset.col) : on.add(c.dataset.col);
     j.on = [...on];
+    renderForm();
+  }));
+  area.querySelectorAll("[data-join-kia]").forEach((el) => (el.onchange = () => {
+    const j = list()[Number(el.dataset.joinKia)];
+    // ML-6: a wrong tick lets the exam see real future values (like tomorrow's oil price): ask first
+    if (el.checked && !confirm("Will you really know these values for every future day you forecast, before it happens?\n\n"
+      + "Yes for holidays or planned promotions. No for prices, sales of other things, weather or transactions: "
+      + "the exam would use their real future values and look better than your forecasts will be.")) { el.checked = false; return; }
+    j.known_in_advance = el.checked || null;
+    if (!el.checked) {   // its columns can no longer be "known in advance"
+      const gone = new Set(joinedColumns(true));
+      S.form["forecast.covariates"] = (S.form["forecast.covariates"] || []).filter((c) => !gone.has(c));
+    }
     renderForm();
   }));
   area.querySelectorAll("[data-join]").forEach((el) => (el[el.tagName === "SELECT" ? "onchange" : "oninput"] = async () => {

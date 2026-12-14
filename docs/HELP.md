@@ -348,7 +348,8 @@ Often the useful information is in **another file**: holidays by date, oil price
 - When you **predict**, the same files are joined again automatically, so new rows get the same columns.
 
 **In the UI, good to know:**
-- The editor has no "Columns to bring" choice yet (YAML only): all columns of the other file come in, and text columns (like a holiday's description) also show up in the column pickers. Only tick **number** columns as "Columns known in advance"; a text column gives a clear error.
+- The editor has no "Columns to bring" choice yet (YAML only): all columns of the other file come in, and text columns (like a holiday's description) also show up in the column pickers.
+- **Forecasts: "Known in advance"** on a joined file means you will also know its values for the future days you forecast (holidays, planned promotions). Only then can its columns be picked as "Columns known in advance"; ticking it asks you first. Not ticked (the safe default), its number columns are used as **past-only** information: the models see their history, never their future values. Oil prices, transactions or weather belong here.
 - If you import a YAML whose joins name file paths, the editor shows them as *"File on the server: …"* instead of an uploaded file. They still work.
 - A file you upload to join is also listed under "or use an uploaded file". Don't pick it there; that would make it your main table.
 
@@ -722,17 +723,17 @@ data:
   target: sales
   joins:
     - {path: data/raw/store-sales/holidays_events.csv, on: [date], where: {locale: National, transferred: false},
-       columns: [], duplicates: first, indicator: is_national_holiday}
-    - {path: data/raw/store-sales/oil.csv, on: [date], fill: ffill}
+       columns: [], duplicates: first, indicator: is_national_holiday, known_in_advance: true}
+    - {path: data/raw/store-sales/oil.csv, on: [date], fill: ffill}      # not known in advance: past-only
 forecast:
   time_column: date
   id_column: [store_nbr, family]
   horizon: 16
-  covariates: [onpromotion, is_national_holiday, dcoilwtico]
+  covariates: [onpromotion, is_national_holiday]
   metric: RMSLE
   models: [seasonal_naive, ets, lightgbm, chronos_bolt_small, timesfm3]
 ```
-**Why:** national holidays change shopping a lot, and the holiday file has them. The join adds a 1/0 column; the models that use covariates (TimesFM 3, LightGBM) can learn from it. The full file is `examples/store_sales_joined.yaml`.
+**Why:** national holidays change shopping a lot, and the holiday file has them. The join adds a 1/0 column; because holidays are in the calendar ahead of time, the join is marked `known_in_advance: true` and the column is a "column known in advance". Oil prices are **not** known in advance (nobody knows next week's price), so the oil join keeps the default: the models see past oil prices only. Marking oil as known in advance would let the exam use the real future prices, and the score would look better than your forecasts can be; the tool refuses it. The full file is `examples/store_sales_joined.yaml`.
 **What happened when we tried it:** RMSLE 0.410 with the joins vs 0.409 without, which is the same within noise (see 12.5 for why). A useful lesson: test whether an extra file really helps before keeping it.
 
 ## 12. Kaggle datasets to practise with
@@ -799,9 +800,9 @@ TimesFM 3 was the best single model every time (about three quarters of the winn
 1. Unzip the competition download into `data/raw/store-sales/`. Upload `train.csv` as your table.
 2. Column to predict: `sales`. Problem type: **Forecast**. Switch to **All options**.
 3. Forecast settings: date column `date`; series columns ✅ `store_nbr` ✅ `family`; how far ahead `16`; how often: **Detect automatically**; score: **RMSLE**; models: Repeat the last season, ETS, LightGBM on past values, Chronos-Bolt small, TimesFM 3.
-4. *Add columns from other files* → **Upload a file to join** → `holidays_events.csv`. Several rows for one match: **Keep the first**; 1/0 column: `is_national_holiday`; only rows where: `{"locale": "National", "transferred": false}`; prefix: `holiday_`.
-5. Upload `oil.csv` the same way; fill gaps: **Last known value**.
-6. Columns known in advance: ✅ `onpromotion` ✅ `is_national_holiday` ✅ `dcoilwtico`. Start.
+4. *Add columns from other files* → **Upload a file to join** → `holidays_events.csv`. Several rows for one match: **Keep the first**; 1/0 column: `is_national_holiday`; only rows where: `{"locale": "National", "transferred": false}`; prefix: `holiday_`; tick **Known in advance** (answer *OK*: holidays are in the calendar).
+5. Upload `oil.csv` the same way; fill gaps: **Last known value**. Leave **Known in advance** unticked: oil prices are used as past-only information.
+6. Columns known in advance: ✅ `onpromotion` ✅ `is_national_holiday` (`dcoilwtico` is not offered: it is past-only). Start.
 7. **Predict the real future (Aug 16–31, 2017):** put Kaggle's `test.csv` rows after `train.csv`, with `sales` empty, then upload that file in *Use the model on new data*. You get 28,512 forecasts (1,782 series × 16 days) with a likely low and high; holidays and oil are joined again automatically. Make the file with:
    ```bash
    python -c "import pandas as pd; a = pd.read_csv('train.csv'); b = pd.read_csv('test.csv'); b['sales'] = None; pd.concat([a, b[a.columns]]).to_csv('store_sales_future.csv', index=False)"

@@ -713,12 +713,30 @@ def join_errors(joins) -> list:
             errors.append(f"data.joins #{i}: duplicates must be one of {list(JOIN_DUPLICATES)}")
         if j.get("fill", "none") not in JOIN_FILLS:
             errors.append(f"data.joins #{i}: fill must be one of {list(JOIN_FILLS)}")
+        if not isinstance(j.get("known_in_advance", False), bool):
+            errors.append(f"data.joins #{i}: known_in_advance must be true or false")
         if j.get("where") is not None and not isinstance(j.get("where"), dict):
             errors.append(f"data.joins #{i}: where must look like {{locale: National}} (column: value)")
         for k in ("columns",):
             if j.get(k) is not None and not (isinstance(j[k], list) and all(isinstance(c, str) for c in j[k])):
                 errors.append(f"data.joins #{i}: {k} must be a list of column names")
     return errors
+
+
+def joined_columns_static(joins) -> dict:
+    """{column: known_in_advance} for the columns a join is known to add without reading its file
+    (columns listed in `columns`, the indicator, the count). Used by the settings check."""
+    out = {}
+    for j in normalize_joins(joins) or []:
+        if not isinstance(j, dict):
+            continue
+        prefix, known = j.get("prefix") or "", j.get("known_in_advance") is True
+        cols = ["count"] if j.get("duplicates") == "count" else list(j.get("columns") or [])
+        for c in cols:
+            out[f"{prefix}{c}"] = known
+        if j.get("indicator"):
+            out[j["indicator"]] = known
+    return out
 
 
 def _same(series: pd.Series, value) -> pd.Series:
@@ -770,7 +788,8 @@ def _fill_as_of(out: pd.DataFrame, values: pd.DataFrame, on: list, cols: list, n
     return out
 
 
-def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None, dayfirst: bool = False) -> pd.DataFrame:
+def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None, dayfirst: bool = False,
+                added: dict = None) -> pd.DataFrame:
     """
     Adds columns from other CSV files by matching key columns, one file after another (a "left join":
     every row of your table stays, and gets the matching values, or empty if there is no match).
@@ -782,10 +801,13 @@ def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None
                   'error' (default) stops with an explanation, because silently picking one hides a decision
     - fill:       ffill = the other file's last known value on or before each row's date (prices missing on
                   weekends; leading gaps stay empty), zero = 0
+    - known_in_advance: forecasts only; true = these values are also known for the future (holidays, planned
+                  promotions). Recorded in `added` ({new column: known_in_advance}) when given.
     Raises ValueError with a plain-English message.
     """
     from pathlib import Path
     notes = notes if notes is not None else []
+    added = added if added is not None else {}
     for i, j in enumerate(normalize_joins(joins) or [], 1):
         path = Path(j["path"])
         if not path.is_absolute() and base_dir is not None:
@@ -860,6 +882,7 @@ def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None
             out[new_cols] = out[new_cols].fillna(0)
         elif fill == "ffill":   # the other file's last known value on or before each row's date
             out = _fill_as_of(out, values, on, [rename.get(c, c) for c in cols], name, i, notes, dayfirst)
+        added.update({c: j.get("known_in_advance") is True for c in new_cols})
         notes.append(f"joined {name} on {on}: added {new_cols}; {int((~matched).sum())} of {len(out)} rows had no match"
                      + (f" (filled: {fill})" if fill != "none" else ""))
         df = out

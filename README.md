@@ -370,9 +370,11 @@ data:
       columns: []                                    # bring no columns ([] = none, missing = all)...
       duplicates: first                              # two events on one day: keep the first
       indicator: is_national_holiday                 # ...only a 1/0 "had a match" column
+      known_in_advance: true                         # forecasts: holidays are known ahead (may be a covariate)
     - path: data/raw/store-sales/oil.csv
       on: [date]
       fill: ffill                                    # no price on weekends: use the last known one
+                                                     # not known in advance: forecasts use it as past-only
     - path: data/raw/store-sales/stores.csv
       on: [store_nbr]
       columns: [cluster]
@@ -388,6 +390,7 @@ data:
 | `duplicates` | `error` / `first` / `last` / `sum` / `mean` / `count` | `error` | The other file has several rows for one key. `error` stops with an explanation instead of picking silently. `count` adds a column with the number of rows. |
 | `indicator` | column name | – | New 1/0 column: did this row find a match? |
 | `fill` | `none` / `ffill` / `zero` | `none` | Gaps after the join. `ffill`: the joined file's last known value on or before the row's date (dates compared as dates; with several matching columns, per value of the others, e.g. per store; rows before the first known value stay empty, never filled backwards; only the joined file is used, not other rows of your table). `zero`: 0 |
+| `known_in_advance` | `true` / `false` | `false` | Forecasts only. `true` = you also know this file's values for the future days you forecast (holidays, planned promotions); only then can its columns be in `forecast.covariates`. `false` = its number columns are used as **past-only** information (history only, never future values), e.g. oil prices. A joined column in `covariates` without `known_in_advance: true` is refused before training. |
 | `prefix` | text | – | Put before the new column names. A name that clashes with one of your columns is renamed automatically, with a note. |
 | `how` | `left` / `inner` | `left` | `left` keeps every row; `inner` keeps only matched rows |
 
@@ -863,7 +866,7 @@ A full real-data config: [`examples/store_sales.yaml`](examples/store_sales.yaml
 - **Wrong frequency:** a "How often" finer than the dates (e.g. hourly for daily data) is refused in the first step, with the right frequency named. If no model can be scored on the backtests, training stops with an explanation.
 - **Duplicate models:** `auto_ets` is the same model as `ets` in AutoGluon 1.6, so it is raced only once.
 
-**Store Sales results** (laptop CPU, 5 models, test = 2017-07-31 to 08-15): RMSLE **0.409** with `onpromotion` only, **0.410** with national holidays and oil prices joined (no gain: the test days have no national holiday, and promotions already explain most changes); both 31% better than repeating last week, about 11 minutes each, TimesFM 3 the best single model. Step-by-step UI walkthrough, including forecasting Kaggle's real test days: [`docs/HELP.md`](docs/HELP.md) section 12.5.
+**Store Sales results** (laptop CPU, 5 models, test = 2017-07-31 to 08-15): RMSLE **0.409** with `onpromotion` only, **0.410** with national holidays and oil prices joined, measured when oil was (wrongly) used as known in advance; see HELP 12.5 for the re-measured number with oil as past-only (no gain either way: the test days have no national holiday, and promotions already explain most changes); both 31% better than repeating last week, about 11 minutes each, TimesFM 3 the best single model. Step-by-step UI walkthrough, including forecasting Kaggle's real test days: [`docs/HELP.md`](docs/HELP.md) section 12.5.
 
 ## 7. Examples
 

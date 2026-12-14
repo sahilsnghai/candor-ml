@@ -462,11 +462,12 @@ def visible_dataset(dataset_id: str, user: dict) -> dict:
     return meta
 
 
-def resolve_joins(p: dict, user: dict) -> list:
+def resolve_joins(p: dict, user: dict) -> dict:
     """data.joins may name uploaded files by dataset id ("ds_..."): turn them into file paths, check the user may
-    see them, and return the column names the joins will add (so forecast / column checks know about them)."""
+    see them, and return the columns the joins will add as {column: known_in_advance} (so forecast / column checks
+    know about them)."""
     from checks import normalize_joins
-    added = []
+    added = {}
     for i, j in enumerate(normalize_joins(p["data"].get("joins")) or [], 1):
         if not isinstance(j, dict):
             continue
@@ -486,13 +487,14 @@ def resolve_joins(p: dict, user: dict) -> list:
             except Exception:
                 raise HTTPException(422, f"data.joins #{i}: '{j['path']}' could not be read as a CSV file") from None
         on = [j["on"]] if isinstance(j.get("on"), str) else list(j.get("on") or [])
+        known = j.get("known_in_advance") is True
         if j.get("duplicates") == "count":
-            added.append(f"{j.get('prefix') or ''}count")
+            added[f"{j.get('prefix') or ''}count"] = known
         else:
             keep = j["columns"] if j.get("columns") is not None else [c for c in cols if c not in on]
-            added += [f"{j.get('prefix') or ''}{c}" for c in keep]
+            added.update({f"{j.get('prefix') or ''}{c}": known for c in keep})
         if j.get("indicator"):
-            added.append(j["indicator"])
+            added[j["indicator"]] = known
     return added
 
 
@@ -524,7 +526,7 @@ def build_params(req: TrainRequest, who: dict = None) -> dict:
     if req.dataset_id:
         meta = visible_dataset(req.dataset_id, who)
         p["data"]["raw_path"] = meta["path"]
-        cols = [c["name"] for c in meta["columns"]] + joined
+        cols = [c["name"] for c in meta["columns"]] + list(joined)
         target = p["data"].get("target")
         if target not in cols:
             raise HTTPException(422, f"target '{target}' is not a column of this dataset. Columns: {cols}")
@@ -541,6 +543,10 @@ def build_params(req: TrainRequest, who: dict = None) -> dict:
             bad = [c for c in used if c and c not in cols]
             if bad:
                 raise HTTPException(422, f"forecast column(s) {bad} are not columns of this dataset")
+            from forecasting import joined_roles, not_known_error
+            bad, _ = joined_roles(list(fc.get("covariates") or []), joined)
+            if bad:   # ML-6: a joined column is only "known in advance" when its join says so
+                raise HTTPException(422, not_known_error(bad))
     else:
         p["data"]["raw_path"] = str(allowed_path(p["data"].get("raw_path", ""), who, "data.raw_path"))
 

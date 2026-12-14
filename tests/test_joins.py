@@ -114,18 +114,36 @@ def test_forecast_with_joined_holidays_and_prices_and_wrong_series_warning(tmp_p
     pd.DataFrame({"date": hol.astype(str), "name": "holiday"}).to_csv(tmp_path / "hol.csv", index=False)
     oil = pd.DataFrame({"date": days.astype(str), "oil": price.round(2)})
     oil[oil.index % 6 != 5].to_csv(tmp_path / "oil.csv", index=False)       # some days missing -> filled
-    joins = [{"path": str(tmp_path / "hol.csv"), "on": ["date"], "columns": [], "indicator": "is_holiday"},
+    # holidays are known in advance; oil prices are not (ML-6): oil is past-only information, never its future
+    joins = [{"path": str(tmp_path / "hol.csv"), "on": ["date"], "columns": [], "indicator": "is_holiday",
+              "known_in_advance": True},
              {"path": str(tmp_path / "oil.csv"), "on": ["date"], "fill": "ffill"}]
     out = run_pipeline(tmp_path / "run", tmp_path / "s.csv", {
         "base": {"task": "forecast"}, "data": {"target": "sales", "joins": joins},
-        "forecast": {"time_column": "date", "id_column": "shop", "horizon": 7, "covariates": ["is_holiday", "oil"],
+        "forecast": {"time_column": "date", "id_column": "shop", "horizon": 7, "covariates": ["is_holiday"],
                      "models": ["seasonal_naive", "lightgbm", "timesfm3"], "backtest_windows": 1}})
     s = out["summary"]
-    assert s["forecast"]["covariates"] == ["is_holiday", "oil"] and s["warnings"] == []
+    assert s["forecast"]["covariates"] == ["is_holiday"] and s["forecast"]["past_covariates"] == ["oil"]
+    assert s["warnings"] == [] and out["schema"]["past_covariates"] == ["oil"]
+    import autogluon.timeseries as ag
+    predictor = ag.TimeSeriesPredictor.load(str(tmp_path / "run/models/forecaster"))
+    assert predictor.known_covariates_names == ["is_holiday"]                 # oil never as a known future value
     assert out["metrics"]["mae"] < s["baseline_mae"]
     assert out["schema"]["joins"][0]["indicator"] == "is_holiday"
     checks = json.loads((tmp_path / "run/data/processed/checks.json").read_text())
     assert any("joined hol.csv" in n for n in checks["split_notes"])
+
+    # oil ticked as "known in advance" without its join saying so: stopped before training, plainly
+    p = yaml.safe_load((ROOT / "params.yaml").read_text())
+    p["base"]["task"] = "forecast"
+    p["data"].update(raw_path=str(tmp_path / "s.csv"), target="sales", joins=joins)
+    p["forecast"].update(time_column="date", id_column="shop", horizon=7, covariates=["is_holiday", "oil"],
+                         models=["seasonal_naive"], backtest_windows=1)
+    (tmp_path / "leak").mkdir()
+    (tmp_path / "leak/params.yaml").write_text(yaml.safe_dump(p))
+    res = subprocess.run([sys.executable, str(ROOT / "src/ingest.py")], cwd=tmp_path / "leak", capture_output=True,
+                         text=True, env={"PIPELINE_RUN_DIR": str(tmp_path / "leak"), "PATH": "/usr/bin:/bin"})
+    assert res.returncode != 0 and "'oil'" in res.stderr and "known_in_advance" in res.stderr
 
     # wrong series column (promo instead of shop) -> loud warnings, not silence
     bad = run_pipeline(tmp_path / "bad", tmp_path / "s.csv", {
@@ -206,3 +224,22 @@ def test_join_fill_never_uses_table_rows(tmp_path):
     # day 97 has no price of its own: the old fill took it from the day before (a training row) or, alone, from later
     train, test = apply_joins(sales.iloc[:97], joins)["price"], apply_joins(sales.iloc[97:], joins)["price"]
     assert list(whole) == list(train) + list(test)
+
+
+def test_api_refuses_unknown_joined_column_as_known_in_advance(make_client):
+    """ML-6 through the API: the join's columns are known from the uploaded file, so the check needs no 'columns:'."""
+    from conftest import upload
+    c = make_client()
+    days = pd.date_range("2024-01-01", periods=60).astype(str)
+    main = upload(c, pd.DataFrame({"date": days, "sales": range(60)})).json()["dataset_id"]
+    oil = upload(c, pd.DataFrame({"date": days, "oil": np.arange(60.0)})).json()["dataset_id"]
+    body = {"dataset_id": main, "params": {
+        "base": {"task": "forecast"}, "data": {"target": "sales", "joins": [{"path": oil, "on": ["date"]}]},
+        "forecast": {"time_column": "date", "covariates": ["oil"], "models": ["ets"]}}}
+    r = c.post("/api/params/validate", json=body)
+    assert r.status_code == 422 and "known_in_advance" in r.text and "'oil'" in r.text
+    body["params"]["data"]["joins"][0]["known_in_advance"] = True
+    assert c.post("/api/params/validate", json=body).status_code == 200
+    body["params"]["data"]["joins"][0]["known_in_advance"] = False
+    body["params"]["forecast"]["covariates"] = []
+    assert c.post("/api/params/validate", json=body).status_code == 200      # past-only: fine

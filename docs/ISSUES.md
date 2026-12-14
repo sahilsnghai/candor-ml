@@ -109,12 +109,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** a unique integer measurement column is not pre-ignored; `customer_id` and unique text codes still are.
 **Test:** `tests/test_api.py::test_unique_numbers_are_not_ids`
 
-### ML-6 · High · Open
+### ML-6 · High · Fixed
 **Problem:** [ISSUES FC-1, review "must fix"] Joined forecast columns (oil price, transactions) can be ticked as "known in advance" and then use the real future values in the exam.
 **Proof:** ISSUES FC-1; review section 6. `forecast.covariates` accepts any joined column.
 **Fix plan:** Each join gets `known_in_advance` (default false). Joined columns not known in advance are passed to AutoGluon as past-only covariates, never as known covariates; validation refuses them in `forecast.covariates` with a plain message; the UI asks a clear question before a join is marked known in advance. Example 19 / Store Sales docs updated.
 **Done when:** an unknown-in-advance joined column never appears in the known-covariates list; it is used as a past-only covariate instead.
-**Test:** `tests/test_forecast.py::test_joined_columns_are_past_only_unless_known_in_advance`
+**Test:** `tests/test_forecast.py::test_joined_columns_are_past_only_unless_known_in_advance`, `tests/test_joins.py::test_api_refuses_unknown_joined_column_as_known_in_advance`, `::test_forecast_with_joined_holidays_and_prices_and_wrong_series_warning` (slow: AutoGluon's known covariates exclude oil; ingest refuses oil as known), `tests/test_ui.py::test_join_editor_and_exclusive_pickers` (the question before ticking)
 
 ### ML honesty
 
@@ -272,13 +272,12 @@ Live quality is only known for predictions whose real outcome comes back via `/f
 ## Forecasting
 
 ### FC-1 🟡 Forecasting limits
-- Covariates must be numbers known in advance; categorical covariates and "past-only" covariates (known only historically) are not passed yet (TimesFM 3 and Chronos-2 support both).
+- Covariates must be numbers; categorical covariates are not passed yet. Past-only covariates come only from joins that are not `known_in_advance` (ML-6); a past-only column of your main table can't be chosen yet.
 - One horizon per model; no hierarchy (shop totals vs product level) or reconciliation.
 - Neural models trained on your data (DeepAR, TFT, PatchTST, WaveNet) are slow on CPU; foundation models download 30 MB-1.3 GB once.
 - Joins (`data.joins`) add columns but there are no **static** series features yet: store details like city or type are added as columns, which forecasts can only use if they are numbers (as covariates).
 - The UI join editor has no "columns to bring" choice (YAML `columns:` only): every column of the other file is joined, and its text columns also appear in the "known in advance" picker, where they fail with an error if ticked.
 - A file uploaded only to be joined is also offered as a main table in "or use an uploaded file".
-- Joined columns are not checked for "known in advance": oil prices or transactions joined as covariates silently use future values in the exam. The docs warn; the tool doesn't.
 - No fairness, drift or per-row reasons for forecasts; the exam is one window (the last `horizon` steps), so its score is noisy on few series.
 
 ---

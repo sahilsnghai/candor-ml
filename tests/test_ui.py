@@ -122,14 +122,22 @@ def test_join_editor_and_exclusive_pickers(page, tmp_path):
     page.set_input_files("[data-join-upload]", str(tmp_path / "oil.csv"))     # upload without switching the table
     page.wait_for_selector(".join-row [data-join-on][data-col=date].checked")   # shared column pre-selected
     assert page.input_value("#target") == "sales"
-    # the joined column can now be picked as known in advance; promo picked as series disappears from covariates
+    # ML-6: a joined column is past-only until its join is marked known in advance, which asks first
     cov = page.locator("[data-list='forecast.covariates'][data-col=oil]")
+    assert cov.count() == 0 and "past-only" in page.text_content("#form-area")
+    page.once("dialog", lambda d: d.dismiss())                                   # "No": stays past-only
+    page.click("[data-join-kia='0']")
+    assert not page.is_checked("[data-join-kia='0']") and cov.count() == 0
+    page.once("dialog", lambda d: d.accept())                                    # "Yes, I know them ahead"
+    page.click("[data-join-kia='0']")
+    cov.wait_for()
     cov.click()
+    # promo picked as series disappears from covariates
     page.locator("[data-list='forecast.id_column'][data-col=promo]").click()
     assert page.locator("[data-list='forecast.covariates'][data-col=promo]").count() == 0
     page.click(".tab[data-tab=json]")
     js = page.text_content("#code")
-    assert '"joins"' in js and '"oil"' in js
+    assert '"joins"' in js and '"oil"' in js and '"known_in_advance": true' in js
 
 
 def test_leak_button_lets_the_training_rows_decide(page, tmp_path):
