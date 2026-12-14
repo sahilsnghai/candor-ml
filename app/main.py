@@ -1,9 +1,9 @@
 """
 REST API + web UI for the pipeline.
 
-Start:   uv run uvicorn app.main:app --port 8000
-Open:    http://localhost:8000          (UI)
-Docs:    http://localhost:8000/docs     (interactive API docs)
+Start:   uv run python -m app.serve        (app/serve.py: host, port from configuration.json)
+Open:    http://127.0.0.1:8000          (UI)
+Docs:    http://127.0.0.1:8000/docs     (interactive API docs)
 
 Every training job runs the SAME scripts as `dvc repro` (src/ingest.py, src/train.py,
 src/evaluate.py) in its own folder storage/runs/<job_id>/, so jobs never overwrite each other
@@ -42,6 +42,7 @@ from pydantic import BaseModel, Field
 
 from app.jobstore import JobStore, worker_alive
 from app.options import all_options
+from app.serve import is_local
 from app.serving import ModelCache, Registry, drift_flag, monitor_report, rows_response
 from app.users import LOCAL, Users, can_change, can_see
 
@@ -107,12 +108,22 @@ def owner_of(kind: str, item_id: str):
     return (m is not None, (m or {}).get("owner"))
 
 
+INSECURE_NETWORK = bool(CONFIG["insecure_network"])
+NOT_LOCAL = ("This server has no login, so it only answers this computer. To use it from other computers, "
+             "switch login on (python scripts/users.py add NAME --role admin, or api_token in configuration.json) "
+             "and restart it; or set insecure_network: true if you fully trust the network.")
+
+
 @app.middleware("http")
 async def require_user(request: Request, call_next):
     """With users (scripts/users.py) or AUTOML_API_TOKEN, /api/* needs a token (header X-API-Key or the
     automl_token cookie). The UI page and /api/health stay open so the UI can load and ask for it.
     Roles and ownership are checked here, in one place, for every job / dataset URL."""
     path, method = request.url.path, request.method
+    # SEC-3: without login, everyone is an admin, so only this computer may connect (unless explicitly allowed),
+    # however the server was started (python -m app.serve refuses a network address up front)
+    if not USERS.enabled and not INSECURE_NETWORK and not is_local(request.client.host if request.client else ""):
+        return JSONResponse({"detail": NOT_LOCAL}, status_code=403)
     if not path.startswith("/api/") or path in OPEN_PATHS:
         return await call_next(request)
     token = request.headers.get("x-api-key") or request.cookies.get("automl_token") or ""
@@ -1293,7 +1304,9 @@ def help_text():
 @app.get("/api/health", tags=["system"])
 def health():
     return {"ok": True, "max_parallel_jobs": MAX_PARALLEL_JOBS, "auth_required": USERS.enabled,
-            "max_upload_mb": MAX_UPLOAD_MB}
+            "max_upload_mb": MAX_UPLOAD_MB,
+            # the UI shows a red banner: login off, and other computers are allowed in
+            "insecure_network": INSECURE_NETWORK and not USERS.enabled}
 
 
 @app.post("/api/storage/cleanup", tags=["system"], summary="Delete finished runs / unused datasets older than N days")

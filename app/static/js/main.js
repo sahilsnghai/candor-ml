@@ -23,6 +23,15 @@ async function route() {
     const lo = $("#logout");
     if (lo) lo.onclick = (e) => { e.preventDefault(); document.cookie = "automl_token=; path=/; max-age=0"; location.reload(); };
   } catch { /* older server */ }
+  try {   // SEC-3: login is off and other computers are allowed in: say so on every page
+    const health = await api("/api/health");
+    if (health.insecure_network) {
+      const b = document.createElement("div");
+      b.className = "callout bad insecure-banner";
+      b.innerHTML = "<b>Not protected:</b> login is off and this server accepts other computers on the network, so anyone who can reach it can read all data and change everything. Switch login on (README 14.8).";
+      document.body.insertBefore(b, document.body.children[1] || null);
+    }
+  } catch { /* older server */ }
   // a section's tasks apply to all its fields (forecast hides the PyCaret sections and vice versa)
   S.options.sections.forEach((sec) => sec.tasks && sec.fields.forEach((f) => (f.tasks ||= sec.tasks)));
   window.addEventListener("hashchange", route);

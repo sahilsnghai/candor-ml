@@ -35,12 +35,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** editor B gets 403 for promote / retire / rollback / feedback on A's name; A and an admin can; a valid feedback key works, a revoked one does not.
 **Test:** `tests/test_security.py::test_registry_name_belongs_to_first_promoter`, `::test_existing_names_get_their_first_promoter_as_owner`, `::test_feedback_needs_owner_admin_or_key`
 
-### SEC-3 · High · Open
+### SEC-3 · High · Fixed
 **Problem:** [new] Nothing stops or warns you when the server is reachable on a network with login switched off: everyone who can reach the port is an admin.
 **Proof:** `run.sh` and the docs start uvicorn without a host check; `Users.resolve` returns the local admin for every request when no users exist.
-**Fix plan:** A small launcher `python -m app.serve` (used by `run.sh`, docs and Docker) that defaults to `127.0.0.1`, refuses a non-loopback host when login is off unless `AUTOML_INSECURE=1` / `--insecure`, and then prints a loud warning. The server also checks at start (for plain `uvicorn` users) and the UI shows a red banner (`/api/health` → `insecure_network`).
+**Fix plan:** A small launcher `python -m app.serve` (used by `run.sh`, docs and Docker) that defaults to `127.0.0.1`, refuses a non-loopback host when login is off unless `--insecure` / `insecure_network: true`, and then prints a loud warning. For plain `uvicorn` users the servers refuse requests from other computers while login is off (the client address is checked on every request), and the UI shows a red banner (`/api/health` → `insecure_network`).
 **Done when:** default host is 127.0.0.1 everywhere; non-loopback + no login refuses to start without the opt-in; with the opt-in a warning is printed and the UI shows a banner.
-**Test:** `tests/test_security.py::test_launcher_refuses_open_network_without_login`, `::test_insecure_banner_flag`
+**Test:** `tests/test_security.py::test_default_host_is_this_computer_only`, `::test_launcher_refuses_open_network_without_login`, `::test_requests_from_other_computers_refused_without_login`, `::test_insecure_banner_flag`
 
 ### SEC-4 · Medium · Open
 **Problem:** [review: UNVERIFIED] The login cookie may allow cross-site request forgery (another web site making your browser send requests to this server).

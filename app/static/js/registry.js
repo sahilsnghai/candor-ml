@@ -51,7 +51,7 @@ curl -X POST ${esc(location.origin)}/api/models/${esc(name)}/feedback \\
         <button class="btn btn-sm" id="fbkey">${m.feedback_key ? "Replace key" : "Create key"}</button>
         ${m.feedback_key ? `<button class="btn btn-sm" id="fbrevoke">Revoke key</button>` : ""}
         <span id="fbkey-out"></span></div>` : ""}
-      <div class="small muted">For heavy traffic run the separate model server: <code>uv run uvicorn app.model_server:app --port 8001 --workers 4</code>, then POST to <code>/predict/${esc(name)}</code>.</div></details>
+      <div class="small muted">For heavy traffic run the separate model server: <code>uv run python -m app.serve --model-server --workers 4</code> (port 8001), then POST to <code>/predict/${esc(name)}</code>.</div></details>
     <h3 style="margin-top:14px">History</h3><div class="table-wrap"><table><thead><tr><th>Version</th><th>Run</th><th>Status</th><th>By</th><th>Note</th><th></th></tr></thead><tbody>
       ${m.versions.map((v) => `<tr><td>v${v.version}</td><td><a href="#/job/${esc(v.job_id)}">${esc(v.job_id)}</a></td><td>${esc(v.status)}</td><td>${esc(v.promoted_by)}</td><td>${esc(v.note || "")}</td>
         <td>${v.status !== "production" && mine ? `<button class="btn btn-sm" data-back="${esc(v.job_id)}">Use this again</button>` : ""}</td></tr>`).join("")}</tbody></table></div></div>`;

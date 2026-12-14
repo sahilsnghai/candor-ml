@@ -84,10 +84,10 @@ Read this once. Every later part uses these words.
 cd auto-ml-pipeline
 uv sync                                   # install (once)
 uv sync --extra timeseries                # only if you want forecasting (big download, ~1 GB)
-uv run uvicorn app.main:app --port 8000
+uv run python -m app.serve
 ```
 
-Open **http://localhost:8000** in your browser.
+Open **http://localhost:8000** in your browser. Only this computer can open it. To share it with colleagues, switch login on first (README 14.8): without login the server refuses other computers, because everyone would be an admin.
 
 ### 3.2 The new-run page (step by step mode)
 
@@ -546,7 +546,7 @@ Set them in **Fixed settings per model** (`compare.model_params`), or let tuning
 - **Download:** the .zip has the model, its settings (including the cut-off) and a README with working code.
 - **One row at a time (apps):** `POST /api/jobs/<id>/predict-rows` with JSON rows.
 - **Put in use:** give the model a name (e.g. `churn`). Apps call `/api/models/churn/predict-rows`. Each answer has a `prediction_id`. Later, send what really happened to `/feedback`. The **Models in use** page then shows real-life quality next to the exam score, and warns when it gets worse. You can switch to a newer run, or go back to an older one, without changing the apps. The name belongs to you (the first person who used it): only you or an admin can change it or send outcomes. Give an app that sends outcomes the name's **feedback key** instead of your own token.
-- **Many requests per second:** run the separate model server (`uvicorn app.model_server:app --workers 4`).
+- **Many requests per second:** run the separate model server (`uv run python -m app.serve --model-server --workers 4`).
 
 ---
 

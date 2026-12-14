@@ -2,7 +2,7 @@
 
 **Edit one file (`params.yaml`), run one command (`dvc repro`), and get a trained, tested and versioned ML model.**
 
-**Or use the web UI / REST API:** `uv run uvicorn app.main:app --port 8000` → open http://localhost:8000. Upload a CSV, pick options (each one explained in plain English), watch training live, and see the results. See [section 14](#14-web-ui-and-rest-api).
+**Or use the web UI / REST API:** `./run.sh` (or `uv run python -m app.serve`) → open http://127.0.0.1:8000. Upload a CSV, pick options (each one explained in plain English), watch training live, and see the results. See [section 14](#14-web-ui-and-rest-api).
 
 You do not write any ML code. You choose:
 - which models to try
@@ -1206,7 +1206,7 @@ The same pipeline, without touching YAML or the terminal. Every run uses the **s
 ### 14.1 Start the server
 
 ```bash
-uv run uvicorn app.main:app --port 8000
+uv run python -m app.serve          # or ./run.sh; settings from configuration.json
 ```
 
 | Open | What |
@@ -1223,7 +1223,7 @@ Options (`configuration.json`, see 14.8 for every key):
 | `storage_dir` (configuration.json) | `storage` | Where uploads and runs are saved |
 | `max_jobs` (configuration.json) | `1` | How many trainings run at the same time. Others wait in a queue. Training uses all CPU cores, so 1 is usually best. |
 
-To let others on your network use it: `uv run uvicorn app.main:app --host 0.0.0.0 --port 8000`. There is **no login**, so don't expose it to the internet.
+By default only **this computer** can open it (`127.0.0.1`). To let others on your network use it, first switch login on (section 14.8: `python scripts/users.py add NAME --role admin`), then start it with `uv run python -m app.serve --host 0.0.0.0` (or set `host` in `configuration.json`). Without login the server refuses to start on a network address, and refuses requests from other computers, unless you add `--insecure` (`insecure_network: true`); then it prints a warning and every page shows a red "Not protected" banner. Never expose it to the internet without login and HTTPS.
 
 ### 14.2 Using the UI
 
@@ -1487,7 +1487,7 @@ Other people's items answer 404, so their ids aren't revealed. **File paths in s
 
 **Updating the server.** Code in `app/` is read when the server starts: after an update, restart it (or run with `--reload` while developing). The page adds a version number to its scripts, so a normal refresh then gets the new UI. Code in `src/` (the pipeline) is read fresh by every run, so it needs no restart. Restarting **during** a run is safe: each stage runs as its own process, writing to the run's `log.txt` and its exit code to a file, so it keeps running while the server restarts. The new server finds it and follows it again ("adopts" it); nothing is redone. This also covers `--reload` reloading the server when code changes.
 
-**Jobs survive restarts.** Job state lives in SQLite (`storage/automl.db`). Several uvicorn workers (`--workers 4`) or servers on the same disk share one queue, and `AUTOML_MAX_JOBS` counts across all of them. If a server stops while training, the next one picks the job up within ~30 s: if the stage process is **still running** it is adopted (it continues where it is); if it died too (machine reboot), the job **continues from the first unfinished stage**. After 3 interrupted tries the job is marked failed.
+**Jobs survive restarts.** Job state lives in SQLite (`storage/automl.db`). Several uvicorn workers (`--workers 4`) or servers on the same disk share one queue, and `max_jobs` counts across all of them. If a server stops while training, the next one picks the job up within ~30 s: if the stage process is **still running** it is adopted (it continues where it is); if it died too (machine reboot), the job **continues from the first unfinished stage**. After 3 interrupted tries the job is marked failed.
 
 ### 14.9 Models in use and monitoring
 
@@ -1509,7 +1509,7 @@ The **Models in use** page shows each name, the version in use, live quality nex
 ### 14.10 Separate model server (heavy traffic)
 
 ```bash
-uv run uvicorn app.model_server:app --port 8001 --workers 4
+uv run python -m app.serve --model-server --workers 4    # port: model_server_port (8001)
 curl -X POST localhost:8001/predict/churn -H "X-API-Key: $TOKEN" -H "Content-Type: application/json" -d '{"rows": [...]}'
 ```
 

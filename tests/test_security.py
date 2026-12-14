@@ -179,3 +179,52 @@ def test_feedback_needs_owner_admin_or_key(make_client, team, tmp_path):
     assert send({**team["ravi"], "X-Feedback-Key": "wrong"}).status_code == 403
     assert c.delete("/api/registry/churn/feedback-key", headers=team["asha"]).status_code == 200
     assert send({**team["vic"], "X-Feedback-Key": key}).status_code == 403   # revoked
+
+
+# ---------------------------------------------------------------- SEC-3: network default
+def test_default_host_is_this_computer_only():
+    import settings
+    assert settings.DEFAULTS["host"] == "127.0.0.1"
+
+
+def test_launcher_refuses_open_network_without_login(tmp_path, monkeypatch):
+    from app import serve
+    monkeypatch.setenv("AUTOML_CONFIG", str(tmp_path / "none.json"))
+    monkeypatch.setenv("AUTOML_STORAGE", str(tmp_path / "storage"))
+    for k in ("AUTOML_HOST", "AUTOML_INSECURE_NETWORK", "AUTOML_API_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
+    started = []
+    monkeypatch.setattr(serve, "run_uvicorn", lambda **kw: started.append(kw))
+    serve.main([])                                                       # default: 127.0.0.1, fine
+    assert started[-1]["host"] == "127.0.0.1"
+    with pytest.raises(SystemExit) as e:
+        serve.main(["--host", "0.0.0.0"])                              # network + no login: refused
+    assert "login" in str(e.value).lower() and len(started) == 1
+    warned = serve.main(["--host", "0.0.0.0", "--insecure"])           # explicit opt-in: starts, loud warning
+    assert started[-1]["host"] == "0.0.0.0" and "WARNING" in warned
+    monkeypatch.setenv("AUTOML_API_TOKEN", "s3cret")                   # login on: fine without opt-in
+    serve.main(["--host", "0.0.0.0"])
+    assert len(started) == 3
+
+
+def test_requests_from_other_computers_refused_without_login(make_client):
+    from fastapi.testclient import TestClient
+    c = make_client()
+    other = TestClient(c.app, client=("192.168.1.20", 5000))
+    r = other.get("/api/jobs")
+    assert r.status_code == 403 and "login" in r.json()["detail"].lower()
+    assert other.get("/").status_code == 403
+    assert TestClient(c.app, client=("127.0.0.1", 5000)).get("/api/jobs").status_code == 200
+    assert TestClient(c.app, client=("::1", 5000)).get("/api/jobs").status_code == 200
+    # with login switched on, the network is fine (the token protects it)
+    c = make_client(AUTOML_API_TOKEN="s3cret")
+    assert TestClient(c.app, client=("192.168.1.20", 5000)).get("/api/jobs", headers={"X-API-Key": "s3cret"}).status_code == 200
+
+
+def test_insecure_banner_flag(make_client):
+    from fastapi.testclient import TestClient
+    c = make_client()
+    assert c.get("/api/health").json()["insecure_network"] is False
+    c = make_client(AUTOML_INSECURE_NETWORK="1")
+    assert c.get("/api/health").json()["insecure_network"] is True
+    assert TestClient(c.app, client=("192.168.1.20", 5000)).get("/api/jobs").status_code == 200   # opted in

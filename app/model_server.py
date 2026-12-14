@@ -1,7 +1,7 @@
 """
 Separate prediction server for models in use (ISSUES E-8): no training, no UI, just fast predictions.
 
-    uv run uvicorn app.model_server:app --port 8001 --workers 4
+    uv run python -m app.serve --model-server --workers 4
 
 Each worker process loads the models it needs once (up to 5) with one lock per model, so 4 workers
 answer up to 4 requests at the same time. It reads the same storage folder as the main server
@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 CODE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CODE_ROOT / "src"))
 from app.jobstore import JobStore  # noqa: E402
+from app.serve import is_local  # noqa: E402
 from app.serving import ModelCache, Registry, drift_flag, rows_response  # noqa: E402
 from app.users import Users  # noqa: E402
 import settings  # noqa: E402
@@ -45,6 +46,11 @@ app = FastAPI(title="Auto ML model server", description="Predictions for models 
 
 @app.middleware("http")
 async def require_user(request: Request, call_next):
+    # without login only this computer may connect, unless insecure_network is set (SEC-3, as the main server)
+    if not USERS.enabled and not CONFIG["insecure_network"] and not is_local(request.client.host if request.client else ""):
+        return JSONResponse({"detail": "This server has no login, so it only answers this computer. Switch login "
+                                       "on, or set insecure_network: true if you fully trust the network."},
+                            status_code=403)
     if request.url.path not in ("/health", "/docs", "/openapi.json"):
         token = request.headers.get("x-api-key") or request.cookies.get("automl_token") or ""
         if not USERS.resolve(token):

@@ -72,7 +72,7 @@ The API runs **the same three scripts**, each job in its own folder `storage/run
 | `dvc.yaml` | Stage definitions: deps, params, outs (train outputs the whole `models/` folder; list joined files under ingest `deps` yourself) |
 | `pyproject.toml` / `uv.lock` | Python 3.11, pinned PyCaret stack. Extras: `timeseries` (AutoGluon 1.6, TimesFM 3, PyTorch), `shap` (0.44), `tracking` (mlflow-skinny), `extra-models` (xgboost, catboost). Dev group: pytest, httpx, playwright. Pytest config (markers `slow`, `bench`, `ui`; `pythonpath = [".", "src"]`) |
 | `requirements.txt` | Runtime deps for plain pip (base only) |
-| `run.sh` | `uv run uvicorn app.main:app --port 8000` |
+| `run.sh` | `uv run python -m app.serve` (passes extra options on) |
 | `README.md` | User guide: setup, every parameter, API, troubleshooting, tests |
 | `CLAUDE.md` | Points AI assistants to `docs/CLAUDE.md` |
 
@@ -95,6 +95,7 @@ The API runs **the same three scripts**, each job in its own folder `storage/run
 | File | Purpose |
 |---|---|
 | `main.py` | All endpoints. Sections: settings → user / role / ownership middleware → datasets (upload, profile with `looks_like_date`, `guess_target`, `/checks` = leakage + data report) → params (`resolve_joins`, merge, validate, YAML) → `JobManager` (claims jobs from the SQLite store; `_launch` starts a stage writing to `log.txt`, `_watch` tails it, `_heartbeat`, adoption after restarts) → results (exam lock, `reproduction`), plots, model + zip bundle (PyCaret or forecaster) → predict (CSV, `predict-rows`) → registry / models in use / feedback / monitor → compare → help, health, cleanup → static UI (script URLs versioned with `?v=`) |
+| `serve.py` | Launcher `python -m app.serve [--model-server] [--host] [--insecure]`: settings from `configuration.json`, refuses a network address without login; `is_local()` used by the servers' request check |
 | `jobstore.py` | SQLite job state shared by all workers: atomic claim with a global limit, heartbeat, requeue of dead workers' jobs, adoption of still-running stages | `JobStore`, `worker_alive`, `kill_orphan` |
 | `users.py` | Accounts, hashed tokens, roles, ownership rules | `Users`, `can_see`, `can_change` |
 | `serving.py` | Registry, prediction log, feedback, monitoring, per-process model cache with one lock per model | `Registry`, `ModelCache`, `live_quality`, `monitor_report`, `drift_flag`, `rows_response` |

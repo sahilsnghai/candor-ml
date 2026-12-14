@@ -17,7 +17,7 @@ The main user guide (setup, every parameter, UI/API, troubleshooting) is the [pr
 ```bash
 uv sync
 uv run pytest -m "not slow"     # 1 second
-uv run uvicorn app.main:app --port 8000
+uv run python -m app.serve
 ```
 
 ## In one paragraph

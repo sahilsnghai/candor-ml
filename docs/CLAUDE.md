@@ -13,11 +13,11 @@ uv run playwright install chromium         # once, for the browser tests (-m ui)
 uv run pytest -m "not slow"                # ~1 s, run after every change
 uv run pytest                              # + end-to-end training, forecasting, serving, UI (~3 min), before finishing
 AUTOML_BENCH_DIR=<dir> uv run pytest -m bench   # Kaggle score floors, if the CSVs are available
-uv run uvicorn app.main:app --port 8000    # UI at http://localhost:8000, API docs at /docs
+uv run python -m app.serve                 # UI at http://127.0.0.1:8000, API docs at /docs (settings: configuration.json)
 dvc repro                                  # CLI pipeline with params.yaml
 for f in app/static/js/*.js; do node --check $f; done   # syntax per file (no build step)
 grep -ho "^const [A-Za-z_]*\|^let [A-Za-z_]*\|^function [A-Za-z_]*\|^async function [A-Za-z_]*" app/static/js/*.js | awk '{print $NF}' | sort | uniq -d   # must print nothing
-uv run uvicorn app.model_server:app --port 8001 --workers 4   # prediction-only server for models in use
+uv run python -m app.serve --model-server --workers 4   # prediction-only server for models in use (port 8001)
 python scripts/users.py add NAME --role editor                 # accounts (admin | editor | viewer)
 ```
 
