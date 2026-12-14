@@ -386,7 +386,7 @@ data:
 | `where` | `{column: value}` | – | Keep only matching rows of the other file first (case- and type-insensitive) |
 | `duplicates` | `error` / `first` / `last` / `sum` / `mean` / `count` | `error` | The other file has several rows for one key. `error` stops with an explanation instead of picking silently. `count` adds a column with the number of rows. |
 | `indicator` | column name | – | New 1/0 column: did this row find a match? |
-| `fill` | `none` / `ffill` / `zero` | `none` | Gaps after the join: last known value (in key order) or 0 |
+| `fill` | `none` / `ffill` / `zero` | `none` | Gaps after the join. `ffill`: the joined file's last known value on or before the row's date (dates compared as dates; with several matching columns, per value of the others, e.g. per store; rows before the first known value stay empty, never filled backwards; only the joined file is used, not other rows of your table). `zero`: 0 |
 | `prefix` | text | – | Put before the new column names. A name that clashes with one of your columns is renamed automatically, with a note. |
 | `how` | `left` / `inner` | `left` | `left` keeps every row; `inner` keeps only matched rows |
 

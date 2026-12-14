@@ -336,7 +336,7 @@ Often the useful information is in **another file**: holidays by date, oil price
 | Only rows where (`where`) | Use only some rows of the other file | `{locale: National, transferred: false}` |
 | Several rows for one match (`duplicates`) | The other file has 2+ rows for one key (two holidays on one day). `error` (default) stops and asks you; or `first`, `last`, `sum`, `mean`, `count` | `first` |
 | 1/0 column (`indicator`) | A new column: 1 if this row had a match, else 0 | `is_holiday` |
-| Fill gaps (`fill`) | `ffill` = take the last known value (oil has no price on weekends); `zero` = 0 | `ffill` |
+| Fill gaps (`fill`) | `ffill` = take the other file's last known value on or before that date (oil has no price on weekends). Dates are compared as real dates, and nothing is copied backwards: days before the file's first value stay empty. `zero` = 0 | `ffill` |
 | Prefix (`prefix`) | Put this before the new column names, to avoid clashes | `store_` |
 
 **Rules that protect you:**

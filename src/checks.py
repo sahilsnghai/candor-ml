@@ -689,6 +689,49 @@ def _same(series: pd.Series, value) -> pd.Series:
     return series.astype(str).str.strip().str.lower() == str(value).strip().lower()
 
 
+def _order_key(right: pd.DataFrame, on: list, i: int) -> str:
+    """The matching column that gives the order for fill: ffill: a date column if there is one, else a number."""
+    dates = [k for k in on if not pd.api.types.is_numeric_dtype(right[k]) and parse_time(right[k]).notna().mean() > 0.9]
+    numbers = [k for k in on if pd.api.types.is_numeric_dtype(right[k])]
+    if dates or numbers:
+        return (dates or numbers)[-1]
+    raise ValueError(f"data.joins #{i}: fill: ffill needs a date (or number) among the matching columns {on}, "
+                     "to know which value came last. Use fill: zero or none instead")
+
+
+def _fill_as_of(out: pd.DataFrame, values: pd.DataFrame, on: list, cols: list, name: str, i: int,
+                notes: list) -> pd.DataFrame:
+    """fill: ffill. Each row gets the other file's last non-empty value at or before its own date (per value of the
+    other matching columns, e.g. per store). Only the other file is used, never other rows of your table, so the
+    exam rows can't change the training rows (CLAUDE.md rule 2), and prediction gets exactly the same values.
+    Dates are compared as dates, not text (1/10 comes after 1/9), and nothing is filled backwards: rows before the
+    first known value stay empty (DATA-2)."""
+    order = _order_key(values, on, i)
+    by = [k for k in on if k != order]
+    lt, rt = parse_time(out[order]), parse_time(values[order])
+    if pd.api.types.is_numeric_dtype(lt) != pd.api.types.is_numeric_dtype(rt):
+        raise ValueError(f"data.joins #{i}: '{order}' is a date in one file and a number in the other")
+    left = pd.DataFrame({"__t": lt.values, "__row": np.arange(len(out))})
+    for b in by:
+        left[f"__by_{b}"] = out[b].astype(str).str.strip().values
+    left = left[left["__t"].notna()].sort_values("__t", kind="stable")
+    before = 0
+    for c in cols:
+        r = pd.DataFrame({"__t": rt.values, c: values[c].values})
+        for b in by:
+            r[f"__by_{b}"] = values[b].astype(str).str.strip().values
+        r = r.dropna(subset=["__t", c]).sort_values("__t", kind="stable")
+        m = pd.merge_asof(left, r, on="__t", by=[f"__by_{b}" for b in by] or None, direction="backward")
+        filled = out[c].copy()
+        filled.iloc[m["__row"].values] = m[c].values
+        before = max(before, int(filled.iloc[left["__row"].values].isna().sum()))
+        out[c] = filled
+    if before:
+        notes.append(f"{name}: {before} row(s) come before the first known value and stay empty "
+                     "(fill: ffill never copies a later value back)")
+    return out
+
+
 def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None) -> pd.DataFrame:
     """
     Adds columns from other CSV files by matching key columns, one file after another (a "left join":
@@ -699,7 +742,8 @@ def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None
     - where:      keep only matching rows of the other file first (e.g. only national holidays)
     - duplicates: what to do when the other file has several rows for one key (e.g. two holidays on one day);
                   'error' (default) stops with an explanation, because silently picking one hides a decision
-    - fill:       ffill = carry the last known value forward (prices missing on weekends), zero = 0
+    - fill:       ffill = the other file's last known value on or before each row's date (prices missing on
+                  weekends; leading gaps stay empty), zero = 0
     Raises ValueError with a plain-English message.
     """
     from pathlib import Path
@@ -765,6 +809,7 @@ def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None
             new_cols.append(j["indicator"])
         # match keys as text (5 == "5", dates read the same way on both sides), keep the original key columns
         keys = [f"__key_{k}" for k in on]
+        values = right[on + [rename.get(c, c) for c in cols]].copy()   # for fill: ffill (as of a date)
         left = df.assign(**{kk: df[k].astype(str).str.strip() for kk, k in zip(keys, on)})
         right = right.assign(**{kk: right[k].astype(str).str.strip() for kk, k in zip(keys, on)}).drop(columns=on)
         out = left.merge(right, on=keys, how=j.get("how", "left"), validate="many_to_one").drop(columns=keys)
@@ -775,9 +820,8 @@ def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None
         fill = j.get("fill", "none")
         if fill == "zero":
             out[new_cols] = out[new_cols].fillna(0)
-        elif fill == "ffill":   # in key order (e.g. by date): weekend prices take Friday's value
-            order = out.sort_values(on, kind="stable").index
-            out.loc[order, new_cols] = out.loc[order, new_cols].ffill().bfill().values
+        elif fill == "ffill":   # the other file's last known value on or before each row's date
+            out = _fill_as_of(out, values, on, [rename.get(c, c) for c in cols], name, i, notes)
         notes.append(f"joined {name} on {on}: added {new_cols}; {int((~matched).sum())} of {len(out)} rows had no match"
                      + (f" (filled: {fill})" if fill != "none" else ""))
         df = out

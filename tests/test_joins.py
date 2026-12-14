@@ -149,3 +149,60 @@ def test_empty_columns_list_brings_only_the_indicator(files):
     out = apply_joins(sales, [{"path": "holidays.csv", "on": ["date"], "columns": [], "duplicates": "first",
                                "indicator": "is_holiday"}], base_dir=d)
     assert list(out.columns) == list(sales.columns) + ["is_holiday"]
+
+
+# ---------------------------------------------------------------- fill: ffill = "last known value as of this date"
+def oil_join(tmp_path, oil, **kw):
+    oil.to_csv(tmp_path / "oil.csv", index=False)
+    return [{"path": str(tmp_path / "oil.csv"), "on": ["date"], "fill": "ffill", **kw}]
+
+
+def test_ffill_sorts_real_dates_not_text(tmp_path):
+    """DATA-2: US-format dates. As text, '1/10/2024' sorts before '1/2/2024', so the old fill gave 1/10 the
+    price of 1/2 (2.0). The last known price on or before 10 January is the one from 9 January."""
+    oil = pd.DataFrame({"date": ["1/2/2024", "1/9/2024"], "price": [2.0, 9.0]})
+    sales = pd.DataFrame({"date": ["1/10/2024", "1/3/2024", "1/9/2024", "1/2/2024"], "sales": [1, 2, 3, 4]})
+    out = apply_joins(sales, oil_join(tmp_path, oil))
+    assert list(out["price"]) == [9.0, 2.0, 9.0, 2.0]
+
+
+def test_ffill_leaves_leading_gaps_empty(tmp_path):
+    """DATA-2: no backward fill. Days before the first known price stay empty (never a later price), with a note."""
+    oil = pd.DataFrame({"date": ["2024-01-05"], "price": [999.0]})
+    sales = pd.DataFrame({"date": [f"2024-01-0{d}" for d in range(1, 7)], "sales": range(6)})
+    notes = []
+    out = apply_joins(sales, oil_join(tmp_path, oil), notes=notes)
+    assert out["price"].isna().tolist() == [True] * 4 + [False] * 2 and out["price"].iloc[4] == 999.0
+    assert any("before the first known value" in n for n in notes)
+
+
+def test_ffill_skips_empty_values(tmp_path):
+    """oil.csv itself has dates with an empty price: those take the last known price too."""
+    oil = pd.DataFrame({"date": ["2024-01-01", "2024-01-02", "2024-01-03"], "price": [70.0, None, 72.0]})
+    sales = pd.DataFrame({"date": ["2024-01-02", "2024-01-04", "2024-01-03"], "sales": [1, 2, 3]})
+    out = apply_joins(sales, oil_join(tmp_path, oil))
+    assert list(out["price"]) == [70.0, 72.0, 72.0]
+
+
+def test_ffill_per_other_key(tmp_path):
+    """Several matching columns: the date orders, the others group (each store its own last known value)."""
+    visits = pd.DataFrame({"store": [1, 2, 1], "date": ["2024-01-01", "2024-01-01", "2024-01-03"], "visits": [10, 20, 13]})
+    visits.to_csv(tmp_path / "visits.csv", index=False)
+    sales = pd.DataFrame({"store": [1, 2, 2, 1], "date": ["2024-01-02", "2024-01-02", "2024-01-04", "2024-01-04"]})
+    out = apply_joins(sales, [{"path": str(tmp_path / "visits.csv"), "on": ["store", "date"], "fill": "ffill"}])
+    assert list(out["visits"]) == [10, 20, 20, 13]
+
+
+def test_join_fill_never_uses_table_rows(tmp_path):
+    """EXAM-2c: a row's filled value comes from the joined file only, never from other rows of your table, so the
+    exam rows can't change what the training rows get: joining the rows one part at a time gives the same values."""
+    rng = np.random.default_rng(0)
+    oil = pd.DataFrame({"date": pd.date_range("2024-01-01", periods=60, freq="2D").astype(str),
+                        "price": rng.normal(70, 5, 60).round(2)})
+    days = pd.date_range("2024-01-01", periods=120).astype(str)
+    sales = pd.DataFrame({"date": days, "sales": range(120)})
+    joins = oil_join(tmp_path, oil)
+    whole = apply_joins(sales, joins)["price"]
+    # day 97 has no price of its own: the old fill took it from the day before (a training row) or, alone, from later
+    train, test = apply_joins(sales.iloc[:97], joins)["price"], apply_joins(sales.iloc[97:], joins)["price"]
+    assert list(whole) == list(train) + list(test)

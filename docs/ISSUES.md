@@ -58,7 +58,7 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** for a locked run no test-derived number appears in `/logs`, `/results`, `/jobs`, `/jobs/{id}`, `/plots`, `/compare`, `/schema`, the bundle zip, `/monitor` or `/predictions`; after unlock they appear.
 **Test:** `tests/test_exam_lock.py::test_locked_run_leaks_nothing`, `::test_unlock_shows_the_exam`, `::test_older_runs_without_exam_keys_are_still_hidden` (fast, fake run), `::test_exam_lock_sweep_real_run` (slow, real run). Note: the exam's row count stays visible (its size, not a score; ingest prints it anyway), and MLflow (opt-in, your own server) still receives test scores.
 
-### EXAM-2 · Medium · Fixed (a, b, d; c with DATA-2)
+### EXAM-2 · Medium · Fixed
 **Problem:** [CLAUDE.md rule 2] Four places use all rows (including the exam rows) before the split: (a) the UI "Ignore these columns" button acts on a whole-file leak check; (b) free-text columns are detected before the split; (c) join `fill: ffill/bfill` runs over all rows; (d) forecast covariate `bfill` runs before the exam split.
 **Proof:** Review section 5: `app/main.py` `dataset_checks` + `form.js:461`; `src/ingest.py:88`; `src/checks.py:779-780`; `src/forecasting.py:180-182`.
 **Fix plan:** (a) the UI check is labelled a whole-file preview, and its button now turns on `leakage_check: drop` so ingest decides again on the training rows; (b) free text is detected on the training rows after the split; (c) join `ffill` becomes an "as of" lookup in the joined file itself (its last known value at or before each row's key), so no row of your table, exam rows included, is used to fill another (DATA-2); (d) covariate gaps are filled forward only, per series, with leading gaps → 0, so exam values never reach training rows.
@@ -81,12 +81,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** 300 rows in 3 formats all parse; >5% unreadable stops with examples.
 **Test:** `tests/test_checks_review.py::test_mixed_date_formats_all_read`, `::test_unreadable_dates_stop_the_run`
 
-### DATA-2 · High · Open
+### DATA-2 · High · Fixed
 **Problem:** [#4] Join `fill: ffill` sorts the keys as text (wrong order for non-ISO dates) and then runs `bfill`, copying later values into earlier rows.
 **Proof:** Review: oil {1/2: 2, 1/9: 9} gave 1/10/2024 → 2.0 (should be 9.0); ISO 01-01..01-04 got 999 from 01-05. `src/checks.py:779-780`.
-**Fix plan:** Sort by the parsed key (`parse_time` for date-like keys), forward only, leading gaps stay empty (or 0 with `fill: zero`) with a note; run per split (EXAM-2c).
+**Fix plan:** `fill: ffill` becomes an as-of lookup in the joined file (`checks._fill_as_of`, `pd.merge_asof` on the parsed date, `by` the other matching columns): the last non-empty value on or before each row's key; leading gaps stay empty with a note. No other rows of your table are used, so it is the same per split (EXAM-2c).
 **Done when:** US-format dates fill from the right earlier date; leading gaps stay empty; no value from a later key reaches an earlier row.
-**Test:** `tests/test_joins.py::test_ffill_sorts_real_dates_not_text`, `::test_ffill_leaves_leading_gaps_empty`
+**Test:** `tests/test_joins.py::test_ffill_sorts_real_dates_not_text`, `::test_ffill_leaves_leading_gaps_empty`, `::test_ffill_skips_empty_values`, `::test_ffill_per_other_key`, `::test_join_fill_never_uses_table_rows`
 
 ### DATA-3 · Medium · Open
 **Problem:** [#10] The time split cuts inside a date: rows of the same date land in train and test, so "train is everything before X" is false.
