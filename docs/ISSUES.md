@@ -88,12 +88,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** US-format dates fill from the right earlier date; leading gaps stay empty; no value from a later key reaches an earlier row.
 **Test:** `tests/test_joins.py::test_ffill_sorts_real_dates_not_text`, `::test_ffill_leaves_leading_gaps_empty`, `::test_ffill_skips_empty_values`, `::test_ffill_per_other_key`, `::test_join_fill_never_uses_table_rows`
 
-### DATA-3 · Medium · Open
+### DATA-3 · Medium · Fixed
 **Problem:** [#10] The time split cuts inside a date: rows of the same date land in train and test, so "train is everything before X" is false.
 **Proof:** Review: 7 rows/day, `test_size: 0.25`: 2024-01-08 had 3 rows in train, 4 in test. `src/checks.py:139-142`.
 **Fix plan:** Cut on a time boundary (all rows of the cut time go to test); report the real test share when it differs from `test_size`.
 **Done when:** no time value is in both train and test; the note is true; the real share is reported.
-**Test:** `tests/test_checks_review.py::test_time_split_never_splits_a_date`
+**Test:** `tests/test_checks_review.py::test_time_split_never_splits_a_date`, `::test_time_split_with_one_date_only_is_refused`
 
 ### DATA-4 · Medium · Open
 **Problem:** [#14] A header-only CSV gives HTTP 500 and leaves a dataset folder behind.

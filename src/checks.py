@@ -161,11 +161,22 @@ def split_data(df: pd.DataFrame, target: str, task: str, method: str = "random",
             notes.append(f"removed {bad} rows whose '{time_column}' could not be read as a date")
             df, t = df[t.notna()], t[t.notna()]
         order = np.argsort(t.values, kind="stable")
-        df = df.iloc[order]
+        df, t = df.iloc[order], t.iloc[order]
+        if t.nunique() < 2:
+            raise ValueError(f"data.time_column '{time_column}' needs at least 2 different dates to split by time")
+        # cut BETWEEN two dates, never inside one (DATA-3): every row of the cut date goes to the test part,
+        # so "train is everything before X" is true; if that would leave no training rows, cut one date later
         n_test = max(1, int(round(len(df) * test_size)))
-        train, test = df.iloc[:-n_test], df.iloc[-n_test:]
-        cut = t.iloc[order].iloc[-n_test]
+        cut = t.iloc[-n_test]
+        if (t < cut).sum() == 0:
+            cut = t[t > cut].min()
+        is_test = (t >= cut).values
+        train, test = df[~is_test], df[is_test]
         notes.append(f"time split on '{time_column}': train is everything before {cut}, test is from {cut} on")
+        share = len(test) / len(df)
+        if abs(share - test_size) >= 0.01:
+            notes.append(f"test share is {share:.0%} instead of {test_size:.0%}: rows with the same date are kept "
+                         "together (all in train or all in test)")
         return train, test, notes
 
     strat = None

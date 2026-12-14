@@ -76,3 +76,22 @@ def test_ingest_keeps_every_row_with_mixed_dates(tmp_path):
     train, test, checks = ingest(tmp_path, df, target="y", split="time", time_column="when", test_size=0.2,
                                  leakage_check="off")
     assert len(train) + len(test) == 300
+
+
+# ---------------------------------------------------------------- DATA-3: time split on a date boundary
+def test_time_split_never_splits_a_date():
+    days = pd.date_range("2024-01-01", periods=10).repeat(7).astype(str)          # 7 rows per day
+    df = pd.DataFrame({"day": days, "y": [0, 1] * 35})
+    train, test, notes = split_data(df, "y", "classification", method="time", time_column="day", test_size=0.25)
+    assert not set(train["day"]) & set(test["day"])                              # no day in both
+    assert train["day"].max() < test["day"].min()                                # "train is everything before X"
+    assert len(train) + len(test) == 70
+    note = next(n for n in notes if n.startswith("time split"))
+    assert f"before {pd.Timestamp(test['day'].min())}" in note
+    assert any("test share" in n and "25%" in n for n in notes)                  # real share differs: reported
+
+
+def test_time_split_with_one_date_only_is_refused():
+    df = pd.DataFrame({"day": ["2024-01-01"] * 20, "y": [0, 1] * 10})
+    with pytest.raises(ValueError, match="at least 2 different"):
+        split_data(df, "y", "classification", method="time", time_column="day")
