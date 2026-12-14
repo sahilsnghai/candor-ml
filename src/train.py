@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from checks import choose_cutoff, feature_schema, resolve_threshold_metric, skill_check
+from checks import choose_cutoff, feature_schema, no_model_message, resolve_threshold_metric, skill_check
 from utils import LOWER_IS_BETTER, ROOT, fail, load_params, progress, pycaret_module, resolved_joins
 
 t_start = time.time()
@@ -158,9 +158,8 @@ else:  # null = all "turbo" models (PyCaret's default set), minus exclude
     model_ids = [m for m in model_ids if m not in (cmp_.get("exclude") or [])]
 
 unknown = [m for m in model_ids if m not in catalog.index]
-if unknown:
-    print(f"  note: unknown model ids skipped {unknown}. Available: {list(catalog.index)}", flush=True)
-    model_ids = [m for m in model_ids if m in catalog.index]
+if unknown:   # the settings check refuses unknown ids; this only happens if a model's library is missing
+    fail(f"model id(s) {unknown} are not available here. Available: {list(catalog.index)}")
 
 # ---- optional per-model settings (compare.model_params) ----
 internal = pc.models(internal=True)
@@ -196,7 +195,7 @@ if len(train) > BIG_DATA_ROWS:
 
 budget = cmp_.get("budget_time")
 ascending = metric in LOWER_IS_BETTER
-rows, trained = [], {}
+rows, trained, failures = [], {}, {}
 for i, m in enumerate(model_ids):
     if budget and (time.time() - t_start) / 60 > budget:
         print(f"  budget_time of {budget} min reached, stopping comparison", flush=True)
@@ -207,7 +206,8 @@ for i, m in enumerate(model_ids):
     try:
         model = pc.create_model(m, verbose=False, **model_params.get(m, {}))
     except Exception as e:
-        print(f"  {m} failed: {str(e).splitlines()[0]}", flush=True)
+        failures[m] = f"{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"
+        print(f"  {m} failed: {failures[m]}", flush=True)
         continue
     scores = cv_mean(pc.pull())
     trained[m] = model
@@ -218,7 +218,7 @@ for i, m in enumerate(model_ids):
     print(f"  {m:10s} {metric}={scores.get(metric)}", flush=True)
 
 if not rows:
-    raise SystemExit("No model could be trained. Check the log above.")
+    fail(no_model_message(failures))
 
 lb = pd.DataFrame(rows).set_index("id").sort_values(metric, ascending=ascending)
 print(lb.to_string(), flush=True)

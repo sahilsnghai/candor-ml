@@ -220,3 +220,23 @@ def test_joins_by_uploaded_dataset_id_and_joined_columns_count(make_client, tmp_
     assert c.post("/api/params/validate", json=body).status_code == 422
     body["params"]["data"]["joins"][0]["path"] = "ds_missing"
     assert "not found" in c.post("/api/params/validate", json=body).text
+
+
+def test_data_problems_caught_before_training(make_client):
+    """VAL-1: settings that pass the settings check but can't work with THIS file are refused before the job
+    starts, with a message that says what to change."""
+    c = make_client()
+    df = churn_like(200)
+    df["region"] = ["north", "south", "east"] * 66 + ["north", "south"]            # 3 groups
+    df["one"] = "yes"
+    df["empty"] = None
+    ds = upload(c, df).json()["dataset_id"]
+    check = lambda **data: c.post("/api/params/validate", json={"dataset_id": ds, "params": {   # noqa: E731
+        "data": {"drop_columns": [], **data}, "compare": {"fold": 5}}})
+    r = check(target="churn", split="group", group_column="region")
+    assert r.status_code == 422 and "3 different values" in r.text and "fold" in r.text
+    r = check(target="one")
+    assert r.status_code == 422 and "only one answer" in r.text
+    r = check(target="empty")
+    assert r.status_code == 422 and "empty" in r.text
+    assert check(target="churn").status_code == 200

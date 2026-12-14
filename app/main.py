@@ -48,7 +48,7 @@ from app.users import LOCAL, Users, can_change, can_see
 
 CODE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CODE_ROOT / "src"))
-from checks import data_quality, leakage_report, parse_time  # noqa: E402
+from checks import data_errors, data_quality, leakage_report, parse_time  # noqa: E402
 from storage_cleanup import cleanup  # noqa: E402
 from utils import LOWER_IS_BETTER, config_errors  # noqa: E402
 import settings  # noqa: E402
@@ -453,6 +453,10 @@ def allowed_path(text, user: dict, what: str) -> Path:
     return p
 
 
+def meta_columns(meta: dict) -> list:
+    return [c["name"] for c in meta["columns"]]
+
+
 def visible_dataset(dataset_id: str, user: dict) -> dict:
     """meta.json of an uploaded dataset the user may see; 404 otherwise (also for ids in a request body,
     which the URL middleware never sees)."""
@@ -536,6 +540,15 @@ def build_params(req: TrainRequest, who: dict = None) -> dict:
         col = p["data"].get(f"{split}_column") if split in ("group", "time") else None
         if col and col not in cols:
             raise HTTPException(422, f"data.{split}_column '{col}' is not a column of this dataset")
+        task = p["base"].get("task")
+        if task in ("classification", "regression"):   # VAL-1: the file itself, before a job starts
+            use = [c for c in {target, col if split == "group" else None} if c and c in meta_columns(meta)]
+            if use:
+                problems = config_errors(p) or data_errors(
+                    pd.read_csv(meta["path"], usecols=use), target, task, group_column=col if split == "group" else None,
+                    folds=int(p["compare"].get("fold", 5) or 5), test_size=float(p["data"].get("test_size", 0.2) or 0.2))
+                if problems:
+                    raise HTTPException(422, {"message": "invalid params", "errors": problems})
         if p["base"].get("task") == "forecast":
             fc = p["forecast"]
             idc = fc.get("id_column")

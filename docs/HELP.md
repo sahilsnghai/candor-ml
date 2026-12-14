@@ -838,6 +838,11 @@ compare: {models: [ridge, rf, lightgbm], sort_metric: RMSLE}
 | "forecasting needs the optional time-series libraries" | The extra is not installed | `uv sync --extra timeseries` |
 | "missing column(s) the model was trained on" when predicting | The new file lacks a column | Add the column (same name) |
 | "should be a number but has text" | Text like "n/a" in a number column | Clean those cells (empty is fine) |
+| "unknown model id(s) [...]" | A model name is misspelt, or belongs to the other problem type (e.g. `gbr` is regression) | Use an id from the list in the message (section 6) |
+| "has only one answer" / "is empty in every row" | The column to predict can't teach anything | Check the file, or pick another column |
+| "has only N different values (groups)" | Group split with fewer training groups than folds | Lower "Folds", or use a column with more groups |
+| "No real skill" (red) | The best model is no better than always giving the most common answer | Check the target and columns; don't use the model |
+| "None of the chosen models could be trained" | Every model failed; the message names the cause and the first error | Follow the hint in the message |
 | "Please check: ... outside the range seen in training" | Drift | Check units and the data source |
 | Training is very slow | Big data, slow models | Quick look (`sample_rows`), fewer models, 3 folds, time limits |
 | "This server needs your access token" | Login is on | Ask your admin for a token (`scripts/users.py`) |

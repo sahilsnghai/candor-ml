@@ -8,7 +8,7 @@ import json
 
 import pandas as pd
 
-from checks import apply_joins, find_free_text, leakage_report, sample_rows, split_data
+from checks import apply_joins, data_errors, find_free_text, leakage_report, sample_rows, split_data
 from utils import ROOT, fail, load_params, progress, write_manifest
 
 p = load_params()
@@ -64,6 +64,12 @@ if missing:
 # sensitive columns are reported on even when they are not model inputs (kept aside before dropping)
 groups_all = df[sensitive].copy()
 df = df.drop(columns=drop)
+
+# problems with THIS file for these settings (one answer only, empty target, too few groups): stop plainly
+problems = data_errors(df, target, b["task"], group_column=group_col if split == "group" else None,
+                       folds=int((p.get("compare") or {}).get("fold", 5)), test_size=d["test_size"])
+if problems:
+    fail("\n  - ".join([""] + problems).lstrip("\n"))
 
 # 3. rows without a target are useless for training
 before = len(df)

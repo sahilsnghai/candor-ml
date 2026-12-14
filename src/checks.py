@@ -190,6 +190,53 @@ def split_data(df: pd.DataFrame, target: str, task: str, method: str = "random",
 
 
 # =====================================================================
+# Data problems the settings check can't see (VAL-1)
+# =====================================================================
+def data_errors(df: pd.DataFrame, target: str, task: str, group_column: str = None, folds: int = 5,
+                test_size: float = 0.2) -> list:
+    """Problems with THIS file for these settings, found before training (each says what to change).
+    Checked by the API before a job starts and by ingest (CLI)."""
+    errors = []
+    if target in df.columns:
+        y = df[target].dropna()
+        y = y[y.astype(str).str.strip() != ""]
+        if y.empty:
+            errors.append(f"'{target}' is empty in every row, so there is nothing to learn. "
+                          "Choose the column you want to predict, or fill it in the file.")
+        elif task == "classification" and y.nunique() < 2:
+            errors.append(f"'{target}' has only one answer ({str(y.iloc[0])!r}) in every row. A model needs at "
+                          "least two different answers to learn from: check the file, or pick another column.")
+    if group_column and group_column in df.columns:
+        n = int(df[group_column].nunique(dropna=False))
+        train_groups = n - max(1, int(np.ceil(test_size * n)))
+        if train_groups < folds:
+            errors.append(f"'{group_column}' has only {n} different values (groups). With a group split about "
+                          f"{max(train_groups, 0)} of them stay for training, but cross-validation needs at least "
+                          f"{folds} (compare.fold). Lower compare.fold to {max(2, train_groups)}, use a column with "
+                          "more groups, or use split: random.")
+    return errors
+
+
+def no_model_message(failures: dict) -> str:
+    """What to say when every model failed (instead of 'Check the log above'): the cause, in plain words."""
+    first_model, first = next(iter(failures.items()), ("", "no model was tried"))
+    text = " ".join(failures.values()).lower()
+    if "nan" in text or "missing" in text:
+        why = ("A column still has empty values that the models can't handle. Keep preprocess.imputation_type "
+               "on simple (it fills empty cells), or remove the column.")
+    elif "could not convert string" in text or "dtype" in text:
+        why = "A column has text where numbers are expected. Check the column types in the data report."
+    elif "n_splits" in text or "fold" in text or "members" in text:
+        why = "There are too few rows (or groups) of some answer for the number of folds. Lower compare.fold."
+    elif "memory" in text:
+        why = "The computer ran out of memory. Try data.sample_rows or fewer / smaller models."
+    else:
+        why = "See the first error below; the technical log has the details."
+    return (f"None of the chosen models {list(failures)} could be trained. {why} "
+            f"First error ({first_model}): {first}")
+
+
+# =====================================================================
 # Leakage
 # =====================================================================
 def _encode_for_leakage(s: pd.Series, bins: int = 20) -> pd.Series:

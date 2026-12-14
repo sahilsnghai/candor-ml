@@ -177,3 +177,14 @@ def test_crossfit_cutoff_moves_when_it_helps():
     t = results[0]["threshold"]
     assert _score_at("F1", yf, (pf >= t).astype(int)) > _score_at("F1", yf, (pf >= 0.5).astype(int)) + 0.1
     assert all(r["gain_share"] is None or 0 <= r["gain_share"] <= 1 for r in results)
+
+
+# ---------------------------------------------------------------- VAL-1: data problems, plainly
+def test_data_errors():
+    from checks import data_errors
+    df = pd.DataFrame({"g": ["a", "b", "c"] * 10, "y": ["x"] * 30, "z": [None] * 30, "ok": [0, 1] * 15})
+    assert any("only one answer" in e for e in data_errors(df, "y", "classification"))
+    assert any("empty" in e for e in data_errors(df, "z", "classification"))
+    assert any("3 different values" in e for e in data_errors(df, "ok", "classification", group_column="g", folds=5))
+    assert data_errors(df, "ok", "classification", group_column="g", folds=2) == []      # 2 groups left for training
+    assert data_errors(df, "ok", "regression") == []

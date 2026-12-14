@@ -91,6 +91,7 @@ The API runs **the same three scripts**, each job in its own folder `storage/run
 | `explain.py` | Per-row reasons, **no PyCaret import** | `explain_rows` (column swap), `reason_text`, `is_tree_model`, `shap_rows` (optional exact SHAP) |
 | `forecasting.py` | Forecast task (AutoGluon imported inside functions only) | `MODELS` (30 models), `config_errors`, `prepare`, `id_columns`, `guess_freq`, `_step`, `ingest`, `hyperparameters`, `friendly`, `train`, `evaluate`, `plot`, `predict_future` |
 | `forecast_models.py` | TimesFM 3 as an AutoGluon model (imports AutoGluon + timesfm) | `TimesFM3Model`, `forecaster()` |
+| `model_catalog.py` | Every PyCaret 3.3 model id per task (no PyCaret import), checked by `config_errors` | `MODELS`, `model_errors` |
 | `storage_cleanup.py` | Delete old finished runs / unused datasets | `cleanup(storage, days, dry_run)` |
 
 ### `app/`: FastAPI server + UI

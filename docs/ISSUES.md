@@ -162,12 +162,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 
 ### Reliability and validation
 
-### VAL-1 · High · Open
+### VAL-1 · High · Fixed
 **Problem:** [#9] Settings pass validation and then fail with "No model could be trained. Check the log above." or a raw sklearn message: group split with fewer groups than folds, a one-class target, an all-empty target, unknown model ids (one wrong id next to good ones is skipped silently).
 **Proof:** Review break-it runs.
 **Fix plan:** Static model catalog per task in `src/model_catalog.py` (no PyCaret import) checked in `config_errors`; data checks (groups ≥ folds, ≥ 2 classes, non-empty target) in the API before the job starts and in ingest for the CLI; train's last-resort message names the cause.
 **Done when:** each case is refused before training with a plain message.
-**Test:** `tests/test_config.py::test_unknown_model_ids_refused`, `tests/test_api.py::test_data_problems_caught_before_training`, `tests/test_checks_review.py::test_data_errors`
+**Test:** `tests/test_config.py::test_unknown_model_ids_refused`, `::test_no_model_trained_message_names_the_cause`, `::test_model_catalog_matches_pycaret` (slow), `tests/test_api.py::test_data_problems_caught_before_training`, `tests/test_checks_review.py::test_data_errors`
 
 ### VAL-2 · Low · Open
 **Problem:** [#18] Wrong LightGBM / XGBoost / CatBoost settings (`num_leavs`) are silently ignored.

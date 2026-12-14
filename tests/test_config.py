@@ -1,6 +1,7 @@
 """params validation (src/utils.config_errors)."""
 import copy
 
+import pytest
 import yaml
 
 from conftest import ROOT
@@ -61,3 +62,37 @@ def test_sensitive_columns_validation():
     assert errors_with(data={"sensitive_columns": ["gender"]}) == []
     assert any("sensitive_columns" in e for e in errors_with(data={"sensitive_columns": "gender"}))
     assert any("target" in e for e in errors_with(data={"sensitive_columns": ["churn"]}))
+
+
+def test_unknown_model_ids_refused():
+    """VAL-1: one wrong id next to good ones used to be skipped with a note in the log only."""
+    p = copy.deepcopy(BASE)
+    p["compare"]["models"] = ["lr", "rf2"]
+    errs = " ".join(config_errors(p))
+    assert "rf2" in errs and "'rf'" in errs                       # names the wrong id and lists the valid ones
+    p["compare"]["models"] = ["lr", "gbr"]                         # a regression id in a classification run
+    assert any("gbr" in e for e in config_errors(p))
+    p["base"]["task"], p["compare"]["sort_metric"] = "regression", "MAE"
+    assert not any("gbr" in e for e in config_errors(p))
+    p["compare"].update(models=None, exclude=["nope"])
+    assert any("nope" in e for e in config_errors(p))
+
+
+def test_no_model_trained_message_names_the_cause():
+    from checks import no_model_message
+    msg = no_model_message({"lr": "ValueError: Input contains NaN", "rf": "ValueError: Input contains NaN"})
+    assert "Check the log above" not in msg and "NaN" in msg and "lr" in msg and "empty" in msg.lower()
+
+
+@pytest.mark.slow
+def test_model_catalog_matches_pycaret():
+    import importlib
+
+    import numpy as np
+    import pandas as pd
+    from model_catalog import MODELS
+    for task in ("classification", "regression"):
+        pc = importlib.import_module(f"pycaret.{task}")
+        pc.setup(pd.DataFrame({"a": np.arange(40.0), "y": [0, 1] * 20}), target="y", session_id=1, verbose=False,
+                 html=False)
+        assert set(pc.models().index) == set(MODELS[task]), task
