@@ -325,6 +325,7 @@ async function renderResults(job) {
       <img src="${p.url.split("/").map(encodeURIComponent).join("/").replace(/%3A/g, ":")}" alt="${esc(p.name)}" loading="lazy" data-zoom></div>`).join("")}</div></div>` : ""}
     ${fairness ? `<div class="card"><h2>Fairness: exam scores per group</h2><p class="intro small">${esc(help.fairness)}</p>${fairness}</div>` : ""}
     ${r.test_locked ? "" : `<div class="card"><h2>Examples from the final exam</h2><p class="intro small">The first rows of the test data: what really happened vs what the model said.</p>${predTable}</div>`}
+    ${r.test_locked ? "" : `<div class="card"><details id="exam-log-box"><summary>Exam details (per-answer report, fairness lines)</summary><pre class="log" id="exam-log"></pre></details></div>`}
     <div class="card" id="predict-card">
       <h2>Use the model on new data</h2>
       <p class="intro small">${task === "forecast" ? `Upload the history (same columns as the training file, ideally up to today). You get the next ${(sm.forecast || {}).horizon ?? ""} steps for every series with an 80% range.${(sm.forecast || {}).covariates && sm.forecast.covariates.length ? ` This model uses ${esc(sm.forecast.covariates.join(", "))}: add the future rows with those filled in and “${esc(target)}” empty.` : ""}` : `Upload a CSV with the same columns as your training file. The “${esc(target)}” column is not needed. You get a prediction for every row.`}</p>
@@ -343,6 +344,12 @@ async function renderResults(job) {
     <div class="kv small" style="margin-top:8px"><div>Data fingerprint</div><div class="mono">${esc(r.manifest.data.sha256.slice(0, 16))}… (${(r.manifest.data.bytes / 1e6).toFixed(1)} MB)</div>
     <div>Code fingerprint</div><div class="mono">${esc(r.manifest.code_sha256.slice(0, 16))}…</div>
     <div>Libraries</div><div class="mono">${esc(Object.entries(r.manifest.versions).map(([k, v]) => `${k} ${v}`).join(", "))}</div></div></details></div>`);
+  const eb = $("#exam-log-box");   // kept out of the technical log so a hidden exam stays hidden (EXAM-1)
+  if (eb) eb.addEventListener("toggle", async () => {
+    if (eb.open && !$("#exam-log").textContent) {
+      try { $("#exam-log").textContent = await api(`/api/jobs/${job.job_id}/exam-log`) || "(none)"; } catch (e) { $("#exam-log").textContent = errText(e); }
+    }
+  });
   const ul = $("#unlock");
   if (ul) ul.onclick = async () => {
     if (!confirm("Show the exam score for this run? Do this once, for the run you have chosen.")) return;

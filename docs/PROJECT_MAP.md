@@ -28,7 +28,8 @@ Where everything lives and how the pieces talk to each other. Last checked again
                │  predict_frame()    re-join + column check + drift notes + saved cut-off
                │  bootstrap_ci()     95% ranges
                │  group_report()     per group of data.sensitive_columns (test_groups.csv)
-               │  log_to_mlflow()    only with AUTOML_MLFLOW_URI
+               │  exam_print()       exam details → reports/exam_log.txt (not the shared log: exam lock)
+               │  log_to_mlflow()    only with mlflow_uri
                ▼
             src/predict.py  (new data, outside the DVC pipeline; --explain → explain.py reasons, optional SHAP)
 ```
@@ -157,7 +158,9 @@ The API runs **the same three scripts**, each job in its own folder `storage/run
 | `models/background.csv` | train → `utils.explain_frame` | up to 100 training rows (features only) that reasons compare against |
 | `models/forecaster/` | forecast train → evaluate, predict, zip | AutoGluon `TimeSeriesPredictor` directory (needs `forecast_models.py` importable when TimesFM 3 is in it) |
 | `data.joins` entries | user / UI → API `resolve_joins` → ingest, schema | `{path or dataset_id, on, columns?, where?, duplicates?, indicator?, fill?, prefix?, how?}`; the API turns `ds_...` ids into file paths (ownership-checked); YAML's `on` → `True` is fixed by `normalize_joins` |
-| job `test_locked` | API `train` / `unlock-test` → `read_results`, `list_jobs`, `compare` | hides `metrics.json`, test examples and `summary` keys in `TEST_ONLY_SUMMARY_KEYS` (`test_ci`, `test_scores_at_50pct`, `fairness`) |
+| job `test_locked` | API `train` / `unlock-test` → `read_results`, `list_jobs`, `compare`, plots, `exam-log`, `reproduction`, monitor | hides `metrics.json`, test examples, `reports/exam_plots/`, `reports/exam_log.txt` and `summary` keys in `TEST_ONLY_SUMMARY_KEYS` ∪ `summary.exam_keys` (`hide_exam`) |
+| `reports/exam_log.txt`, `reports/exam_plots/` | evaluate (`utils.exam_print`, forecast plot) → `GET .../exam-log`, `.../plots/` after unlock | the exam's human-readable output and charts, kept out of `log.txt` (CLI also prints them) |
+| `summary.exam_keys` | evaluate → API | names of every summary key computed from the test rows (`EXAM_KEYS` in evaluate.py, `[baseline_mae, test_ci]` for forecasts) |
 | `reports/manifest.json` | ingest → API (`reproduction`), MLflow | `{created_at, data{path, sha256, bytes}, joined_files{path: sha256}, params_sha256, code_sha256, versions{}}` |
 | `storage/automl.db` | API workers, model server | tables `jobs(job_id, status, worker, heartbeat, attempts, data json incl. stages_done, proc_pid, adopt, owner, reproduces)`, `registry(name, version, job_id, status, promoted_by, promoted_at, note)`, `registry_owner(name, owner, since)` (first promoter owns the name), `feedback_keys(name, key_sha256, created_by, created_at)`, `predictions(id, name, job_id, ts, day, row, prediction, score, drift, actual)` |
 | `storage/users.json` | `scripts/users.py` → API, model server | `[{name, role, token_sha256}]` |

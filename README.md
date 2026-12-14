@@ -1246,7 +1246,7 @@ By default only **this computer** can open it (`127.0.0.1`). To let others on yo
    - a **live model race** table that fills in as each model finishes
    - technical log (live)
    - **Stop** button
-   - tick **Hide the exam score until I pick my final run** before starting when you plan to try several variants. The run then shows only its training (CV) score. Compare runs by that score, then press **This is my final run: show the exam score** on the one you choose. Choosing between many runs by their exam score quietly turns the exam into training data and makes the reported score too optimistic. When more than 3 runs on the same file show their exam score, the results page reminds you.
+   - tick **Hide the exam score until I pick my final run** before starting when you plan to try several variants. The run then shows only its training (CV) score. Compare runs by that score, then press **This is my final run: show the exam score** on the one you choose. Choosing between many runs by their exam score quietly turns the exam into training data and makes the reported score too optimistic. When more than 3 runs on the same file show their exam score, the results page reminds you. While locked, nothing computed from the exam rows is visible through any page or API route (log, results, charts, compare, downloads); the exam details appear under **Exam details** (`GET /api/jobs/{id}/exam-log`) after unlocking.
 7. **Results** (when finished):
    - a plain-English verdict ("right 81% of the time, catches 27% of real 'yes' cases…") plus warnings when something looks weak
    - score cards, each translated into a sentence

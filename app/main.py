@@ -784,7 +784,21 @@ def cv_score(summary: dict, metric: str):
 
 # Exam lock (ISSUES ML-1): picking the run with the best TEST score quietly turns the test set into
 # training data. Locked runs hide everything computed on the test rows until the user picks a final run.
-TEST_ONLY_SUMMARY_KEYS = ("test_ci", "test_scores_at_50pct", "fairness")
+# Every summary key computed from the test rows. New runs also list theirs in summary["exam_keys"] (written by
+# evaluate), so a key added later is hidden even if this list is forgotten; the list covers older runs.
+TEST_ONLY_SUMMARY_KEYS = ("test_ci", "test_scores_at_50pct", "fairness", "test_drift", "test_class_counts",
+                          "positive_rate", "majority_baseline_accuracy", "baseline_mae", "exam_warnings")
+
+
+def hide_exam(summary: Optional[dict]) -> Optional[dict]:
+    if not summary:
+        return summary
+    hidden = set(TEST_ONLY_SUMMARY_KEYS) | set(summary.get("exam_keys") or [])
+    return {k: v for k, v in summary.items() if k not in hidden}
+
+
+def is_locked(job_id: str) -> bool:
+    return bool((jobs.store.get(job_id) or {}).get("test_locked"))
 
 
 def exam_views(dataset_id: Optional[str]) -> Optional[int]:
@@ -797,7 +811,7 @@ def exam_views(dataset_id: Optional[str]) -> Optional[int]:
 
 def read_results(job_id: str) -> dict:
     run = jobs.path(job_id)
-    job = read_json(run / "job.json", {})
+    job = jobs.store.get(job_id) or read_json(run / "job.json", {})
     locked = bool(job.get("test_locked"))
     rep = run / "reports"
     lb = None
@@ -810,10 +824,11 @@ def read_results(job_id: str) -> dict:
     preds = None
     if (rep / "test_predictions.csv").exists():
         preds = json.loads(pd.read_csv(rep / "test_predictions.csv").head(50).to_json(orient="records"))
-    plots = sorted(p.name for p in (rep / "plots").glob("*.png")) if (rep / "plots").exists() else []
+    # charts drawn from the exam rows (forecast: what happened vs the forecast) live in exam_plots/
+    plots = sorted(p.name for d in (["plots"] if locked else ["plots", "exam_plots"]) for p in (rep / d).glob("*.png"))
     summary = read_json(rep / "summary.json")
-    if locked and summary:
-        summary = {k: v for k, v in summary.items() if k not in TEST_ONLY_SUMMARY_KEYS}
+    if locked:
+        summary = hide_exam(summary)
     return {
         "test_locked": locked,
         "exam_views": exam_views(job.get("dataset_id")),
@@ -880,6 +895,8 @@ def reproduction(job: dict) -> Optional[dict]:
     a, b = (read_json(RUNS / i / "reports/manifest.json") or {} for i in (orig, job["job_id"]))
     ma, mb = (read_json(RUNS / i / "reports/metrics.json") or {} for i in (orig, job["job_id"]))
     diffs = {k: round(float(mb[k]) - float(ma[k]), 6) for k in ma if k in mb and abs(float(mb[k]) - float(ma[k])) > 1e-9}
+    if is_locked(orig) or job.get("test_locked"):   # the differences are exam numbers too
+        diffs = {k: "hidden (exam locked)" for k in diffs}
     return {"of": orig, "same_data": a.get("data", {}).get("sha256") == b.get("data", {}).get("sha256"),
             "same_code": a.get("code_sha256") == b.get("code_sha256"),
             "same_versions": a.get("versions") == b.get("versions"),
@@ -931,10 +948,23 @@ def get_job_params(job_id: str):
 
 @app.get("/api/jobs/{job_id}/plots/{filename}", tags=["jobs"])
 def get_plot(job_id: str, filename: str):
-    f = (jobs.path(job_id) / "reports/plots" / filename).resolve()
-    if not f.is_relative_to(jobs.path(job_id).resolve()) or not f.exists():
-        raise HTTPException(404, "plot not found")
-    return FileResponse(f, media_type="image/png")
+    run = jobs.path(job_id).resolve()
+    dirs = ["plots"] if is_locked(job_id) else ["plots", "exam_plots"]   # exam charts only after unlock
+    for d in dirs:
+        f = (run / "reports" / d / filename).resolve()
+        if f.is_relative_to(run / "reports" / d) and f.is_file():
+            return FileResponse(f, media_type="image/png")
+    raise HTTPException(404, "plot not found")
+
+
+@app.get("/api/jobs/{job_id}/exam-log", tags=["jobs"], response_class=PlainTextResponse,
+         summary="The final exam's detailed output (per-class report, fairness lines); after unlock only")
+def get_exam_log(job_id: str):
+    jobs.get(job_id)
+    if is_locked(job_id):
+        raise HTTPException(409, "the exam score of this run is hidden; reveal it first (unlock-test)")
+    f = jobs.path(job_id) / "reports/exam_log.txt"
+    return f.read_text() if f.exists() else ""
 
 
 @app.get("/api/jobs/{job_id}/model", tags=["jobs"], summary="Download the trained model (.pkl)")
@@ -1256,8 +1286,10 @@ def model_feedback(name: str, req: FeedbackRequest, request: Request):
 def model_monitor(name: str, days: int = Query(30, ge=1, le=365)):
     prod, j = in_use(name)
     sm = read_json(jobs.path(prod["job_id"]) / "reports/summary.json") or {}
+    locked = is_locked(prod["job_id"])   # can't normally happen (promote needs unlock), but never leak the exam
     report = monitor_report(REGISTRY.monitor(name, days), j["task"], read_json(jobs.path(prod["job_id"]) / "models/schema.json"),
-                            read_json(jobs.path(prod["job_id"]) / "reports/metrics.json"), sm.get("test_ci"))
+                            None if locked else read_json(jobs.path(prod["job_id"]) / "reports/metrics.json"),
+                            None if locked else sm.get("test_ci"))
     return clean_deep({"model": name, "in_use": prod, "days": days, **report})
 
 

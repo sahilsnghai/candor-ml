@@ -143,6 +143,25 @@ def progress(pct: float, message: str):
     print(f"@@PROGRESS {int(pct)} {message}", flush=True)
 
 
+def exam_print(*parts):
+    """Output about the final exam (scores, per-class report, fairness lines). It goes to reports/exam_log.txt,
+    which the API shows only after the exam is unlocked (EXAM-1); the shared run log would leak it.
+    On the command line (no API job) it is printed as well."""
+    text = " ".join(str(x) for x in parts)
+    (ROOT / "reports").mkdir(exist_ok=True)
+    with open(ROOT / "reports/exam_log.txt", "a") as f:
+        f.write(text + "\n")
+    if not os.environ.get("AUTOML_JOB_ID"):
+        print(text, flush=True)
+
+
+def start_exam_log():
+    (ROOT / "reports/exam_plots").mkdir(parents=True, exist_ok=True)   # always exists, so DVC is happy
+    (ROOT / "reports/exam_log.txt").write_text("")
+    if os.environ.get("AUTOML_JOB_ID"):
+        print("Exam details are kept with the results (shown once the exam score is revealed).", flush=True)
+
+
 def pycaret_module(task: str):
     """Returns pycaret.classification or pycaret.regression."""
     return importlib.import_module(f"pycaret.{task}")

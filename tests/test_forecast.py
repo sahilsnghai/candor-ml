@@ -54,7 +54,7 @@ def test_forecast_end_to_end_with_covariate_and_future(tmp_path):
     assert 0.5 <= m["coverage"] <= 1.0
     board = pd.read_csv(run / "reports/model_comparison.csv")
     assert {"TimesFM 3 (Google, zero-shot)", "Exponential smoothing (ETS)"} <= set(board.Model)
-    assert (run / "reports/plots/forecast.png").exists()
+    assert (run / "reports/exam_plots/forecast.png").exists()   # drawn from the exam rows (EXAM-1)
 
     # the future: history + 7 future rows per shop with the planned promo and an empty target
     hist = shops()

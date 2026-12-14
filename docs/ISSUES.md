@@ -51,12 +51,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 
 ### Exam (test set) honesty
 
-### EXAM-1 · Critical · Open
+### EXAM-1 · Critical · Fixed
 **Problem:** [#2] The exam lock leaks test scores: the run log prints `TEST SCORES`, the classification report and `FAIRNESS:` lines; the forecast plot is drawn from the exam rows; several test-derived summary keys are not hidden.
 **Proof:** Review: locked Titanic run, `/results` had `test_scores: None` but `/logs` showed `TEST SCORES: {'accuracy': 0.8101, ... 'auc': 0.8252}` (also for a viewer). Missing from `TEST_ONLY_SUMMARY_KEYS`: `baseline_mae`, `test_drift`, `test_class_counts`, `positive_rate`, `majority_baseline_accuracy`, `test_rows`, `threshold_used`. `forecast.png` listed and served while locked.
 **Fix plan:** Evaluate writes its human-readable output to `reports/exam_log.txt` (not the shared log); `/logs` appends it only when unlocked. Test-only summary keys are listed in one place (`TEST_ONLY_SUMMARY_KEYS`, now complete) and filtered from `/results`, `/jobs`, `/compare`, `/monitor`. Exam plots go to `reports/exam_plots/`, served only after unlock. The zip bundle and schema carry no test numbers.
 **Done when:** for a locked run no test-derived number appears in `/logs`, `/results`, `/jobs`, `/jobs/{id}`, `/plots`, `/compare`, `/schema`, the bundle zip, `/monitor` or `/predictions`; after unlock they appear.
-**Test:** `tests/test_exam_lock.py::test_locked_run_leaks_nothing` (fast, fake run), `tests/test_pipeline.py::test_exam_lock_sweep_real_run` (slow)
+**Test:** `tests/test_exam_lock.py::test_locked_run_leaks_nothing`, `::test_unlock_shows_the_exam`, `::test_older_runs_without_exam_keys_are_still_hidden` (fast, fake run), `::test_exam_lock_sweep_real_run` (slow, real run). Note: the exam's row count stays visible (its size, not a score; ingest prints it anyway), and MLflow (opt-in, your own server) still receives test scores.
 
 ### EXAM-2 · Medium · Open
 **Problem:** [CLAUDE.md rule 2] Four places use all rows (including the exam rows) before the split: (a) the UI "Ignore these columns" button acts on a whole-file leak check; (b) free-text columns are detected before the split; (c) join `fill: ffill/bfill` runs over all rows; (d) forecast covariate `bfill` runs before the exam split.

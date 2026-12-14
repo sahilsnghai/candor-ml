@@ -29,7 +29,7 @@ os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 import pandas as pd
 
 from checks import apply_joins, bootstrap_ci, parse_time
-from utils import ROOT, fail, progress, resolved_joins
+from utils import ROOT, exam_print, fail, progress, resolved_joins, start_exam_log
 
 ID, TS = "item_id", "timestamp"   # internal column names in data/processed/*.csv
 SINGLE = "series"                 # item_id used when there is only one series
@@ -430,6 +430,7 @@ def evaluate(p: dict):
     ag = _ag()
     target, _, _, covs = _cols(p)
     progress(90, "Final exam: forecasting the held-out steps")
+    start_exam_log()
     checks = json.load(open(ROOT / "data/processed/checks.json"))
     freq, h = checks["freq"], checks["horizon"]
     train = to_tsdf(pd.read_csv(ROOT / "data/processed/train.csv"), freq)
@@ -460,7 +461,8 @@ def evaluate(p: dict):
     sample = joined.reset_index()[[ID, TS, target, "mean", LOW, HIGH]]
     sample.columns = ["series", "timestamp", "actual", "predicted", "low", "high"]
     sample.head(200).to_csv(ROOT / "reports/test_predictions.csv", index=False)
-    plot(train, test, fc, target, ROOT / "reports/plots/forecast.png")
+    # drawn from the exam rows: kept apart, shown only after the exam is unlocked (EXAM-1)
+    plot(train, test, fc, target, ROOT / "reports/exam_plots/forecast.png")
     sp = ROOT / "reports/summary.json"
     summary = json.load(open(sp)) if sp.exists() else {}
     summary.update(test_rows=int(ok.sum()), baseline_mae=None if baseline_mae is None else round(baseline_mae, 4),
@@ -468,8 +470,9 @@ def evaluate(p: dict):
     yt, yp = a[ok], m[ok]
     summary["test_ci"] = {"mae": bootstrap_ci(lambda x, y: float(np.mean(np.abs(x - y))), yt, yp),
                           "rmse": bootstrap_ci(lambda x, y: float(np.sqrt(np.mean((x - y) ** 2))), yt, yp)}
+    summary["exam_keys"] = ["baseline_mae", "test_ci"]   # computed from the exam rows (EXAM-1)
     json.dump(summary, open(sp, "w"), indent=2, default=str)
-    print("TEST SCORES:", sc)
+    exam_print("TEST SCORES:", sc)
     from utils import log_to_mlflow
     log_to_mlflow(p)
     progress(100, "Done")

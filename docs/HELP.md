@@ -318,6 +318,8 @@ None of these stops you. Each line says what to check.
 
 If you try 20 versions and keep the one with the best **exam** score, you have used the exam to choose. Its score is now too optimistic. With the lock, each run shows only its training (CV) score. Compare runs by CV score. When you have chosen, press **This is my final run: show the exam score**, once.
 
+While the lock is on, **nothing** computed from the exam rows is shown anywhere: not the scores, the confidence ranges, the fairness report, the exam examples, the "exam looks different" notes, the forecast chart drawn on the exam period, nor the exam details in the technical log (they are kept apart and appear under **Exam details** after you reveal the score). What you do see: the training (CV) scores, the cut-off (chosen on training rows) and how many rows the exam has. The lock works in the UI and API; on the command line (`dvc repro`) the exam score is always printed.
+
 ---
 
 ### 5.12 Add columns from other files (joins)

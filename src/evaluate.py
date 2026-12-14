@@ -13,7 +13,8 @@ import pandas as pd
 from sklearn import metrics
 
 from checks import bootstrap_ci, drift_report, group_report
-from utils import ROOT, load_params, load_schema, log_to_mlflow, predict_frame, pycaret_module, progress
+from utils import (ROOT, exam_print, load_params, load_schema, log_to_mlflow, predict_frame, pycaret_module, progress,
+                   start_exam_log)
 
 p = load_params()
 if p["base"]["task"] == "forecast":   # time series: src/forecasting.py
@@ -23,6 +24,7 @@ if p["base"]["task"] == "forecast":   # time series: src/forecasting.py
 task, target = p["base"]["task"], p["data"]["target"]
 pc = pycaret_module(task)
 progress(97, "Final exam on the test data")
+start_exam_log()
 
 model = pc.load_model(str(ROOT / "models/model"), verbose=False)
 test = pd.read_csv(ROOT / "data/processed/test.csv")
@@ -57,7 +59,7 @@ if task == "classification":
                                                   labels=sorted(y_true.unique()))
     except Exception:
         pass
-    print(metrics.classification_report(y_true, y_pred, zero_division=0))
+    exam_print(metrics.classification_report(y_true, y_pred, zero_division=0))
     # what the same model would have scored with the plain 50% cut-off (for comparison only)
     at_default = None
     if avg == "binary" and threshold not in (None, 0.5) and proba is not None:
@@ -66,7 +68,7 @@ if task == "classification":
                       "recall": metrics.recall_score(yt, p50, zero_division=0),
                       "f1": metrics.f1_score(yt, p50, zero_division=0)}
         at_default = {k: round(float(v), 4) for k, v in at_default.items()}
-        print(f"With the default 50% cut-off it would have been: {at_default}")
+        exam_print(f"With the default 50% cut-off it would have been: {at_default}")
     yt, yp = ((y_true == pos).values, (y_pred == pos).values) if avg == "binary" else (y_true.values, y_pred.values)
     score_fns = {"accuracy": metrics.accuracy_score}
     if avg == "binary":
@@ -93,7 +95,11 @@ json.dump(scores, open(ROOT / "reports/metrics.json", "w"), indent=2)
 # Facts about the test set for the UI (which class is "positive", how rare it is)
 summary_path = ROOT / "reports/summary.json"
 summary = json.load(open(summary_path)) if summary_path.exists() else {}
-summary["test_rows"] = int(len(test))
+summary["test_rows"] = int(len(test))   # the size of the exam, not a score: stays visible while locked
+# every key computed from the test rows: listed in the summary so the API hides them while the exam is locked
+# (EXAM-1). Add new test-derived keys here.
+EXAM_KEYS = ["test_drift", "test_ci", "test_scores_at_50pct", "fairness", "test_class_counts", "positive_rate",
+             "majority_baseline_accuracy", "exam_warnings"]
 # does the exam data look like the training data? (matters most for the time split: the newest rows)
 summary["test_drift"] = drift_report(X, schema["features"]) if schema else []
 progress(98, "Working out how sure we can be of the scores")
@@ -116,7 +122,7 @@ if sensitive and groups_path.exists():
                                                     positive=positive, column=c))
     for r in summary["fairness"]:
         for w in r["warnings"]:
-            print(f"FAIRNESS: {w}")
+            exam_print(f"FAIRNESS: {w}")
 if task == "classification":
     counts = y_true.value_counts()
     summary["test_class_counts"] = {str(k): int(v) for k, v in counts.items()}
@@ -125,7 +131,8 @@ if task == "classification":
         summary["positive_rate"] = round(float((y_true == pos).mean()), 4)
     # accuracy of a "model" that always predicts the most common answer
     summary["majority_baseline_accuracy"] = round(float(counts.max() / len(y_true)), 4)
+summary["exam_keys"] = [k for k in EXAM_KEYS if k in summary]
 json.dump(summary, open(summary_path, "w"), indent=2)
-print("TEST SCORES:", scores)
+exam_print("TEST SCORES:", scores)
 log_to_mlflow(p)
 progress(100, "Done")

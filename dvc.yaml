@@ -65,6 +65,10 @@ stages:
     outs:
       - reports/test_predictions.csv:
           cache: false
+      - reports/exam_log.txt:          # exam details (scores, per-class report, fairness lines)
+          cache: false
+      - reports/exam_plots:            # charts drawn from the exam rows (forecast.png)
+          cache: false
     metrics:
       - reports/metrics.json:
           cache: false

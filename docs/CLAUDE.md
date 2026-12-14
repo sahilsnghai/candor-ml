@@ -55,7 +55,7 @@ python scripts/users.py add NAME --role editor                 # accounts (admin
 - `preprocess:` keys go straight to PyCaret `setup()`. `train.py` removes keys that conflict with the split settings, and classification-only/regression-only keys.
 - PyCaret's own internal hold-out (30% of train) is only used for charts. With `split: group`, `train.py` picks it by group and passes it as `setup(test_data=...)` (`fold_groups` stays indexed like the full train).
 - `models/schema.json` features carry training stats (min/max/p01/p99/median, category list). Older schemas don't: `drift_report` must keep skipping columns without stats.
-- Anything computed on the **test** rows that is added to `summary.json` must also go into `TEST_ONLY_SUMMARY_KEYS` in `app/main.py`, or the exam lock leaks it.
+- Anything computed on the **test** rows: summary keys go into `EXAM_KEYS` in `evaluate.py` (written as `summary.exam_keys`) and `TEST_ONLY_SUMMARY_KEYS` in `app/main.py`; printed text goes through `utils.exam_print` (never `print`: the run log is readable while locked); charts go to `reports/exam_plots/`. `tests/test_exam_lock.py` sweeps every route.
 - `ingest.py` keeps `sensitive_columns` aside before `drop_columns`, so fairness works for columns that aren't model inputs. `test_groups.csv` must stay in the same row order as `test.csv`.
 - `train.py` tunes with `choose_better=False` and compares against the leaderboard score itself (PyCaret's own choose_better re-fits the original and shows the tuned scores).
 - `app/` code is loaded once when the server starts (no `--reload` by default): tell users to restart after app changes. Restarting during a run is safe (the running stage is adopted, see below). `src/` stage scripts run fresh per job and need no restart.
