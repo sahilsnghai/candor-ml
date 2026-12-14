@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 CODE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CODE_ROOT / "src"))
 from app.jobstore import JobStore  # noqa: E402
-from app.serve import is_local  # noqa: E402
+from app.serve import is_local, same_origin  # noqa: E402
 from app.serving import ModelCache, Registry, drift_flag, rows_response  # noqa: E402
 from app.users import Users  # noqa: E402
 import settings  # noqa: E402
@@ -51,6 +51,8 @@ async def require_user(request: Request, call_next):
         return JSONResponse({"detail": "This server has no login, so it only answers this computer. Switch login "
                                        "on, or set insecure_network: true if you fully trust the network."},
                             status_code=403)
+    if request.method == "POST" and not same_origin(request):   # SEC-4: no requests made by other web sites
+        return JSONResponse({"detail": "refused: this request came from another web site"}, status_code=403)
     if request.url.path not in ("/health", "/docs", "/openapi.json"):
         token = request.headers.get("x-api-key") or request.cookies.get("automl_token") or ""
         if not USERS.resolve(token):

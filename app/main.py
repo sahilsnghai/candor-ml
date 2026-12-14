@@ -42,7 +42,7 @@ from pydantic import BaseModel, Field
 
 from app.jobstore import JobStore, worker_alive
 from app.options import all_options
-from app.serve import is_local
+from app.serve import is_local, same_origin
 from app.serving import ModelCache, Registry, drift_flag, monitor_report, rows_response
 from app.users import LOCAL, Users, can_change, can_see
 
@@ -87,12 +87,17 @@ if CORS_ORIGINS:
 
 
 USERS = Users(CONFIG["users_file"], API_TOKEN)
-OPEN_PATHS = ("/api/health", "/api/auth")
+OPEN_PATHS = ("/api/health", "/api/auth", "/api/logout")
+COOKIE = "automl_token"
 # viewers are read-only, but may predict (it changes nothing)
 # (feedback: a viewer may send outcomes with the model's feedback key; the route checks it)
 VIEWER_POST_OK = re.compile(r"^/api/(jobs/[^/]+/predict(-rows)?|models/[^/]+/(predict-rows|feedback))$")
 ADMIN_ONLY = re.compile(r"^/api/(storage/|users)")
 OWNED = re.compile(r"^/api/(jobs|datasets)/([^/]+)")
+
+
+def same_site(request: Request) -> bool:
+    return same_origin(request, CORS_ORIGINS)
 
 
 def user_of(request: Request) -> dict:
@@ -124,9 +129,15 @@ async def require_user(request: Request, call_next):
     # however the server was started (python -m app.serve refuses a network address up front)
     if not USERS.enabled and not INSECURE_NETWORK and not is_local(request.client.host if request.client else ""):
         return JSONResponse({"detail": NOT_LOCAL}, status_code=403)
+    # SEC-4: a change (POST, DELETE ...) must come from this server's own pages, an allowed site (cors_origins),
+    # or a program (curl, scripts: they send no Origin). Otherwise any web page you visit could make your browser
+    # send one: with login off no cookie is needed at all, and SameSite cookies still flow between ports of one host.
+    if path.startswith("/api/") and method not in ("GET", "HEAD", "OPTIONS") and not same_site(request):
+        return JSONResponse({"detail": "refused: this change came from another web site. Use the app's own pages, "
+                                       "or add that site to cors_origins in configuration.json"}, status_code=403)
     if not path.startswith("/api/") or path in OPEN_PATHS:
         return await call_next(request)
-    token = request.headers.get("x-api-key") or request.cookies.get("automl_token") or ""
+    token = request.headers.get("x-api-key") or request.cookies.get(COOKIE) or ""
     user = USERS.resolve(token)
     if not user:
         return JSONResponse({"detail": "login required: send your access token"}, status_code=401)
@@ -151,12 +162,28 @@ async def require_user(request: Request, call_next):
     return await call_next(request)
 
 
-@app.post("/api/auth", tags=["system"], summary="Check an access token (the UI calls this before saving it)")
-def check_token(token: str = Body(..., embed=True)):
+def https(request: Request) -> bool:
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
+
+
+@app.post("/api/auth", tags=["system"], summary="Log in: check an access token and keep it in a secure cookie")
+def check_token(request: Request, token: str = Body(..., embed=True)):
+    """The cookie is set by the server (SEC-4): HttpOnly (page scripts can't read the token), SameSite=Strict
+    (other sites can't send it) and Secure over HTTPS. Programs can keep sending the X-API-Key header instead."""
     user = USERS.resolve(token)
     if not user:
         raise HTTPException(401, "wrong token")
-    return {"ok": True, "user": user}
+    res = JSONResponse({"ok": True, "user": user})
+    res.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=https(request), path="/",
+                   max_age=30 * 86400)
+    return res
+
+
+@app.post("/api/logout", tags=["system"], summary="Log out (removes the login cookie)")
+def logout(request: Request):
+    res = JSONResponse({"ok": True})
+    res.delete_cookie(COOKIE, path="/", httponly=True, samesite="strict", secure=https(request))
+    return res
 
 
 @app.get("/api/me", tags=["system"], summary="Who am I (name, role) and is login switched on")

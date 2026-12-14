@@ -228,3 +228,40 @@ def test_insecure_banner_flag(make_client):
     c = make_client(AUTOML_INSECURE_NETWORK="1")
     assert c.get("/api/health").json()["insecure_network"] is True
     assert TestClient(c.app, client=("192.168.1.20", 5000)).get("/api/jobs").status_code == 200   # opted in
+
+
+# ---------------------------------------------------------------- SEC-4: login cookie and cross-site requests
+def test_login_cookie_flags(make_client):
+    from fastapi.testclient import TestClient
+    c = make_client(AUTOML_API_TOKEN="s3cret")
+    r = c.post("/api/auth", json={"token": "s3cret"})
+    cookie = r.headers["set-cookie"].lower()
+    assert "automl_token=" in cookie and "httponly" in cookie and "samesite=strict" in cookie and "secure" not in cookie
+    assert c.get("/api/jobs").status_code == 200                      # the client keeps the cookie
+    https = TestClient(c.app, base_url="https://testserver")
+    assert "secure" in https.post("/api/auth", json={"token": "s3cret"}).headers["set-cookie"].lower()
+    out = c.post("/api/logout")
+    assert out.status_code == 200 and "max-age=0" in out.headers["set-cookie"].lower()
+
+
+def test_cross_origin_post_with_cookie_is_rejected(make_client):
+    c = make_client(AUTOML_API_TOKEN="s3cret")
+    c.post("/api/auth", json={"token": "s3cret"})
+    evil = {"Origin": "http://evil.example"}
+    r = c.post("/api/storage/cleanup", params={"days": 1, "dry_run": False}, headers=evil)
+    assert r.status_code == 403 and "another web site" in r.json()["detail"]
+    assert c.post("/api/jobs/nope/cancel", headers={"Referer": "http://evil.example/page"}).status_code == 403
+    assert c.post("/api/jobs/nope/cancel", headers={"Origin": "http://testserver"}).status_code == 404   # same site: fine
+    assert c.post("/api/jobs/nope/cancel").status_code == 404           # no Origin (curl, scripts): fine
+    assert c.get("/api/jobs", headers=evil).status_code == 200          # reading is not a change
+    assert c.post("/api/jobs/nope/cancel", headers={"Origin": "null"}).status_code == 403   # sandboxed page
+
+
+def test_cross_origin_post_without_login_is_rejected(make_client):
+    """Login off: no cookie at all, so SameSite can't help; any web page could otherwise POST a form here."""
+    c = make_client()
+    evil = {"Origin": "http://localhost:3000"}                         # same "site", other port
+    assert c.post("/api/storage/cleanup", params={"days": 1, "dry_run": False}, headers=evil).status_code == 403
+    assert upload(c, churn_like(30), headers=evil).status_code == 403
+    ok = make_client(AUTOML_CORS_ORIGINS="http://localhost:3000")      # an allowed other site may
+    assert ok.post("/api/storage/cleanup", params={"days": 1}, headers=evil).status_code == 200

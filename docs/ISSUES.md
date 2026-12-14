@@ -42,12 +42,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** default host is 127.0.0.1 everywhere; non-loopback + no login refuses to start without the opt-in; with the opt-in a warning is printed and the UI shows a banner.
 **Test:** `tests/test_security.py::test_default_host_is_this_computer_only`, `::test_launcher_refuses_open_network_without_login`, `::test_requests_from_other_computers_refused_without_login`, `::test_insecure_banner_flag`
 
-### SEC-4 · Medium · Open
+### SEC-4 · Medium · Fixed
 **Problem:** [review: UNVERIFIED] The login cookie may allow cross-site request forgery (another web site making your browser send requests to this server).
-**Proof:** To check: the UI sets `automl_token` with `document.cookie` (no `SameSite`, no `HttpOnly`); the server never checks `Origin`.
+**Proof:** Investigated: the UI set `automl_token` with `document.cookie` (`SameSite=Strict` but not `HttpOnly`, and SameSite treats other ports of the same host as the same site); the server never checked `Origin`. Worse with login off (default): a cross-site form POST (a "simple" request, no CORS preflight) to `/api/storage/cleanup?days=1&dry_run=false` or `/api/jobs/<id>/cancel` was accepted (test `test_cross_origin_post_without_login_is_rejected` returned 200 before the fix).
 **Fix plan:** The server sets the cookie itself (`POST /api/auth`) with `HttpOnly`, `SameSite=Strict` and `Secure` over HTTPS; state-changing requests with a cookie (not an `X-API-Key` header) must have an `Origin`/`Referer` matching the server or `AUTOML_CORS_ORIGINS`.
 **Done when:** cookie flags set by the server; a cross-origin POST with the cookie is rejected (403); same-origin and header-token requests work.
-**Test:** `tests/test_security.py::test_login_cookie_flags`, `::test_cross_origin_post_with_cookie_is_rejected`
+**Test:** `tests/test_security.py::test_login_cookie_flags`, `::test_cross_origin_post_with_cookie_is_rejected`, `::test_cross_origin_post_without_login_is_rejected`
 
 ### Exam (test set) honesty
 

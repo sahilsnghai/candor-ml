@@ -136,7 +136,7 @@ The API runs **the same three scripts**, each job in its own folder `storage/run
 
 | Area | Routes |
 |---|---|
-| System | `POST /api/auth`, `GET /api/me`, `GET /api/health`, `GET /api/help`, `POST /api/storage/cleanup` (admin) |
+| System | `POST /api/auth` (sets the HttpOnly login cookie), `POST /api/logout`, `GET /api/me`, `GET /api/health`, `GET /api/help`, `POST /api/storage/cleanup` (admin) |
 | Datasets | `POST/GET /api/datasets`, `GET/DELETE /api/datasets/{id}`, `GET /api/datasets/{id}/checks` |
 | Settings | `GET /api/options`, `GET /api/params/default`, `POST /api/params/validate`, `POST /api/params/to-yaml`, `POST /api/params/from-yaml` |
 | Jobs | `POST /api/train`, `GET /api/jobs`, `GET/DELETE /api/jobs/{id}`, `.../logs`, `.../results`, `.../params`, `.../plots/{file}`, `.../model`, `.../bundle`, `.../schema`, `.../predictions/{file}`, `POST .../cancel`, `.../reproduce`, `.../unlock-test`, `.../predict`, `.../predict-rows` |

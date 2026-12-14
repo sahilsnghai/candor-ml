@@ -33,7 +33,7 @@ function askToken() {
       const t = prompt(i ? "Wrong token. Try again:" : "This server needs your access token (ask your admin; they create it with scripts/users.py):");
       if (!t) return false;
       const r = await fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: t }) });
-      if (r.ok) { document.cookie = `automl_token=${encodeURIComponent(t)}; path=/; SameSite=Strict${location.protocol === "https:" ? "; Secure" : ""}`; return true; }
+      if (r.ok) return true;   // the server keeps the token in an HttpOnly cookie (scripts can't read it)
     }
     return false;
   })().finally(() => setTimeout(() => (tokenPrompt = null), 0));

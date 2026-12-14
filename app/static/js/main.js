@@ -21,7 +21,7 @@ async function route() {
     const el = $("#me");
     if (el && S.me.auth_enabled) el.innerHTML = `${esc(S.me.name)} <span class="tag">${esc(S.me.role)}</span> <a href="#" id="logout" class="small">log out</a>`;
     const lo = $("#logout");
-    if (lo) lo.onclick = (e) => { e.preventDefault(); document.cookie = "automl_token=; path=/; max-age=0"; location.reload(); };
+    if (lo) lo.onclick = async (e) => { e.preventDefault(); await fetch("/api/logout", { method: "POST" }); location.reload(); };
   } catch { /* older server */ }
   try {   // SEC-3: login is off and other computers are allowed in: say so on every page
     const health = await api("/api/health");

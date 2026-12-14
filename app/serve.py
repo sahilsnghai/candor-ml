@@ -37,6 +37,22 @@ def is_local(host: str) -> bool:
     return ip.is_loopback or bool(getattr(ip, "ipv4_mapped", None) and ip.ipv4_mapped.is_loopback)
 
 
+def same_origin(request, allowed=()) -> bool:
+    """SEC-4: may this request change things? True when it has no Origin / Referer (a program such as curl, not a
+    browser), or comes from this server itself (same host and port) or from an allowed site. A browser always
+    sends Origin with a cross-site POST, so another web page can't make your browser change things here.
+    "null" (sandboxed page, file://) is a browser and is refused."""
+    from urllib.parse import urlsplit
+    origin = request.headers.get("origin") or request.headers.get("referer")
+    if not origin:
+        return True
+    parts = urlsplit(origin)
+    if f"{parts.scheme}://{parts.netloc}" in allowed:
+        return True
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    return bool(parts.netloc) and parts.netloc.lower() == host.lower()
+
+
 def login_enabled(cfg: dict) -> bool:
     from app.users import Users
     return Users(cfg["users_file"], cfg["api_token"]).enabled
