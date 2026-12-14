@@ -240,3 +240,16 @@ def test_data_problems_caught_before_training(make_client):
     r = check(target="empty")
     assert r.status_code == 422 and "empty" in r.text
     assert check(target="churn").status_code == 200
+
+
+def test_bad_uploads_give_400_and_leave_nothing(make_client, tmp_path):
+    """DATA-4: header-only (gave HTTP 500), empty, binary and one-column files: a plain 400, no folder left."""
+    c = make_client()
+    bad = {"header.csv": b"a,b,c\n", "empty.csv": b"", "binary.csv": bytes(range(256)) * 40,
+           "one.csv": b"a\n1\n2\n"}
+    for name, content in bad.items():
+        r = c.post("/api/datasets", files={"file": (name, io.BytesIO(content), "text/csv")})
+        assert r.status_code == 400, (name, r.status_code, r.text)
+        assert "Traceback" not in r.text and "JSON compliant" not in r.text
+    assert "no rows" in c.post("/api/datasets", files={"file": ("h.csv", io.BytesIO(b"a,b\n"), "text/csv")}).text
+    assert list((tmp_path / "storage/datasets").iterdir()) == []

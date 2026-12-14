@@ -252,7 +252,7 @@ def profile(df: pd.DataFrame) -> list:
             "dtype": str(s.dtype),
             "unique": nunique,
             "missing": int(s.isna().sum()),
-            "missing_pct": round(100 * float(s.isna().mean()), 1),
+            "missing_pct": round(100 * float(s.isna().mean()), 1) if n else 0.0,
             "examples": [clean(x) for x in s.dropna().unique()[:5]],
             "suggested_task": suggested,
             "looks_like_id": looks_like_id,
@@ -299,40 +299,62 @@ def guess_target(cols: list) -> str:
     return (usable or [c["name"] for c in cols])[-1]
 
 
+def read_upload(path: Path) -> pd.DataFrame:
+    """The uploaded file as a table, or a 400 with a plain message (never a raw library error)."""
+    try:
+        df = pd.read_csv(path)
+    except pd.errors.EmptyDataError:
+        raise HTTPException(400, "the file is empty: it needs a header row (column names) and at least one row")
+    except UnicodeDecodeError:
+        raise HTTPException(400, "this doesn't look like a CSV text file (is it an Excel or zip file? "
+                                 "Save it as CSV first)")
+    except Exception as e:
+        raise HTTPException(400, f"could not read the file as CSV: {str(e).splitlines()[0][:200]}. "
+                                 "Check that it is a comma-separated text file with a header row")
+    if df.empty:
+        raise HTTPException(400, "the file has column names but no rows: there is nothing to learn from")
+    if df.shape[1] < 2:
+        raise HTTPException(400, "need at least 2 columns (the column to predict and at least one other). "
+                                 "If the file uses ; or tabs between values, save it with commas")
+    return df
+
+
+def dataset_from_file(path: Path, filename: str, size: int, owner: str) -> dict:
+    df = read_upload(path)
+    columns = profile(df)
+    return {
+        "dataset_id": path.parent.name,
+        "filename": filename,
+        "path": str(path),
+        "rows": int(df.shape[0]),
+        "columns_count": int(df.shape[1]),
+        "size_kb": round(size / 1024, 1),
+        "uploaded_at": now(),
+        "owner": owner,
+        "columns": columns,
+        "suggested_target": guess_target(columns),
+        "preview": json.loads(df.head(15).to_json(orient="records")),
+    }
+
+
 @app.post("/api/datasets", tags=["datasets"], summary="Upload a CSV file")
 async def upload_dataset(request: Request, file: UploadFile = File(..., description="CSV file with a header row")):
     dataset_id = new_id("ds")
     folder = DATASETS / dataset_id
     folder.mkdir(parents=True)
     path = folder / "data.csv"
-    try:
+    try:   # any failure, expected or not, leaves no half-made dataset behind (DATA-4)
         size = await save_upload(file, path)
         if not size:
-            raise HTTPException(400, "empty file")
-        try:
-            df = pd.read_csv(path)
-        except Exception as e:
-            raise HTTPException(400, f"could not read CSV: {e}")
-        if df.shape[1] < 2:
-            raise HTTPException(400, "need at least 2 columns (features + target)")
+            raise HTTPException(400, "the file is empty: it needs a header row (column names) and at least one row")
+        meta = dataset_from_file(path, file.filename, size, user_of(request)["name"])
+        write_json(folder / "meta.json", meta)
     except HTTPException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
-    columns = profile(df)
-    meta = {
-        "dataset_id": dataset_id,
-        "filename": file.filename,
-        "path": str(path),
-        "rows": int(df.shape[0]),
-        "columns_count": int(df.shape[1]),
-        "size_kb": round(size / 1024, 1),
-        "uploaded_at": now(),
-        "owner": user_of(request)["name"],
-        "columns": columns,
-        "suggested_target": guess_target(columns),
-        "preview": json.loads(df.head(15).to_json(orient="records")),
-    }
-    write_json(folder / "meta.json", meta)
+    except Exception as e:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise HTTPException(400, f"could not use this file: {str(e).splitlines()[0][:200]}") from None
     return meta
 
 

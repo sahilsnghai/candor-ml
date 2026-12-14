@@ -1161,6 +1161,7 @@ Note: plain `predict_model` uses the 50% cut-off. To use the saved one (and the 
 | `'when': 30 of 300 values (10%) could not be read as dates, e.g. [...]` | Some dates are typos or in a format pandas can't read. Fix or empty them in the file. If dates are written day first (31/12/2024), set `data.dayfirst: true`. |
 | UI asks for an "access token" | Login is switched on (`api_token` or user accounts in `configuration.json`); ask whoever runs the server for your token. |
 | Upload fails with "larger than the … MB limit" | Raise `max_upload_mb` in `configuration.json` and restart the server. |
+| Upload fails with "no rows", "doesn't look like a CSV text file" or "need at least 2 columns" | The file is empty, only has a header, is an Excel / zip file, or uses `;` or tabs between values | Save it from your spreadsheet as **CSV (comma-separated)** with a header row and data rows |
 
 ---
 

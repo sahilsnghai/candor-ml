@@ -95,7 +95,7 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** no time value is in both train and test; the note is true; the real share is reported.
 **Test:** `tests/test_checks_review.py::test_time_split_never_splits_a_date`, `::test_time_split_with_one_date_only_is_refused`
 
-### DATA-4 · Medium · Open
+### DATA-4 · Medium · Fixed
 **Problem:** [#14] A header-only CSV gives HTTP 500 and leaves a dataset folder behind.
 **Proof:** Review: `ValueError: Out of range float values are not JSON compliant` (missing_pct NaN for 0 rows).
 **Fix plan:** Reject 0-row and unreadable files with 400 and a plain message; remove the folder after ANY failure (also unexpected ones).
