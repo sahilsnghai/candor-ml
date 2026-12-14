@@ -31,6 +31,8 @@ stages:
       - data.split
       - data.group_column
       - data.time_column
+      - data.dayfirst
+      - data.joins
       - preprocess
       - compare
       - tune

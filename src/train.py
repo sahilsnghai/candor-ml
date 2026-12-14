@@ -352,7 +352,7 @@ print(f"\nSaved models/model.pkl  ({type(est).__name__})", flush=True)
 # ---------------------------------------------------------------- 6. threshold
 X_all, y_all = train.drop(columns=[d["target"]]), train[d["target"]]
 schema = {"task": task, "target": d["target"], "features": feature_schema(X_all), "threshold": None,
-          "joins": resolved_joins(d.get("joins"))}
+          "joins": resolved_joins(d.get("joins")), "dayfirst": bool(d.get("dayfirst"))}
 thr_cfg = p.get("threshold") or {}
 if task == "classification" and y_all.nunique() == 2:
     pos = sorted(y_all.unique())[-1]

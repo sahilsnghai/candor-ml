@@ -84,18 +84,44 @@ def find_free_text(df: pd.DataFrame, columns=None, min_length: int = 30, min_wor
 # =====================================================================
 # Train / test split
 # =====================================================================
-def parse_time(s: pd.Series) -> pd.Series:
-    """Numbers (years, epoch seconds) are used as they are; anything else is parsed as a date."""
+MAX_BAD_DATES = 0.05   # more unreadable dates than this stops the run (DATA-1)
+
+
+def parse_time(s: pd.Series, dayfirst: bool = False) -> pd.Series:
+    """Numbers (years, epoch seconds) are used as they are; anything else is parsed as a date. Unreadable values
+    become NaT. Several formats in one column are fine (2024-01-08, 01/09/2024, Jan 10 2024): pandas guesses ONE
+    format from the first value, so values that don't fit it are read again one by one (DATA-1). Doing that only
+    for the misfits keeps big files fast. dayfirst: 03/04/2024 = 3 April instead of 4 March."""
     if pd.api.types.is_numeric_dtype(s):
         return s.astype(float)
-    with warnings.catch_warnings():   # mixed formats are fine; unreadable values become NaT
+    with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
-        return pd.to_datetime(s, errors="coerce")
+        out = pd.to_datetime(s, errors="coerce", dayfirst=dayfirst)
+        retry = out.isna() & s.notna() & (s.astype(str).str.strip() != "")
+        if retry.any():
+            out = out.copy()
+            out[retry] = pd.to_datetime(s[retry].astype(str), errors="coerce", format="mixed", dayfirst=dayfirst)
+    return out
+
+
+def read_dates(s: pd.Series, column: str, dayfirst: bool = False, max_bad: float = MAX_BAD_DATES) -> pd.Series:
+    """parse_time, but stops with a plain message when more than max_bad of the non-empty values can't be read:
+    quietly dropping them could throw away most of the data."""
+    t = parse_time(s, dayfirst=dayfirst)
+    filled = s.notna() & (s.astype(str).str.strip() != "")
+    bad = filled & t.isna()
+    n_bad, n = int(bad.sum()), int(filled.sum())
+    if n and n_bad / n > max_bad:
+        examples = list(s[bad].astype(str).unique()[:3])
+        raise ValueError(f"'{column}': {n_bad} of {n} values ({n_bad / n:.0%}) could not be read as dates, "
+                         f"e.g. {examples}. Fix them in the file (or empty them). If your dates are written day "
+                         "first (31/12/2024), set data.dayfirst: true")
+    return t
 
 
 def split_data(df: pd.DataFrame, target: str, task: str, method: str = "random",
                test_size: float = 0.2, random_state: int = 42, stratify: bool = True,
-               group_column: str = None, time_column: str = None):
+               group_column: str = None, time_column: str = None, dayfirst: bool = False):
     """
     Returns (train, test, notes).
 
@@ -127,7 +153,7 @@ def split_data(df: pd.DataFrame, target: str, task: str, method: str = "random",
     if method == "time":
         if time_column not in df.columns:
             raise ValueError(f"data.time_column '{time_column}' not found")
-        t = parse_time(df[time_column])
+        t = read_dates(df[time_column], time_column, dayfirst=dayfirst)
         bad = int(t.isna().sum())
         if bad == len(df):
             raise ValueError(f"data.time_column '{time_column}' could not be read as dates or numbers")
@@ -689,9 +715,10 @@ def _same(series: pd.Series, value) -> pd.Series:
     return series.astype(str).str.strip().str.lower() == str(value).strip().lower()
 
 
-def _order_key(right: pd.DataFrame, on: list, i: int) -> str:
+def _order_key(right: pd.DataFrame, on: list, i: int, dayfirst: bool = False) -> str:
     """The matching column that gives the order for fill: ffill: a date column if there is one, else a number."""
-    dates = [k for k in on if not pd.api.types.is_numeric_dtype(right[k]) and parse_time(right[k]).notna().mean() > 0.9]
+    dates = [k for k in on if not pd.api.types.is_numeric_dtype(right[k])
+             and parse_time(right[k], dayfirst).notna().mean() > 0.9]
     numbers = [k for k in on if pd.api.types.is_numeric_dtype(right[k])]
     if dates or numbers:
         return (dates or numbers)[-1]
@@ -700,15 +727,15 @@ def _order_key(right: pd.DataFrame, on: list, i: int) -> str:
 
 
 def _fill_as_of(out: pd.DataFrame, values: pd.DataFrame, on: list, cols: list, name: str, i: int,
-                notes: list) -> pd.DataFrame:
+                notes: list, dayfirst: bool = False) -> pd.DataFrame:
     """fill: ffill. Each row gets the other file's last non-empty value at or before its own date (per value of the
     other matching columns, e.g. per store). Only the other file is used, never other rows of your table, so the
     exam rows can't change the training rows (CLAUDE.md rule 2), and prediction gets exactly the same values.
     Dates are compared as dates, not text (1/10 comes after 1/9), and nothing is filled backwards: rows before the
     first known value stay empty (DATA-2)."""
-    order = _order_key(values, on, i)
+    order = _order_key(values, on, i, dayfirst)
     by = [k for k in on if k != order]
-    lt, rt = parse_time(out[order]), parse_time(values[order])
+    lt, rt = parse_time(out[order], dayfirst), parse_time(values[order], dayfirst)
     if pd.api.types.is_numeric_dtype(lt) != pd.api.types.is_numeric_dtype(rt):
         raise ValueError(f"data.joins #{i}: '{order}' is a date in one file and a number in the other")
     left = pd.DataFrame({"__t": lt.values, "__row": np.arange(len(out))})
@@ -732,7 +759,7 @@ def _fill_as_of(out: pd.DataFrame, values: pd.DataFrame, on: list, cols: list, n
     return out
 
 
-def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None) -> pd.DataFrame:
+def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None, dayfirst: bool = False) -> pd.DataFrame:
     """
     Adds columns from other CSV files by matching key columns, one file after another (a "left join":
     every row of your table stays, and gets the matching values, or empty if there is no match).
@@ -821,7 +848,7 @@ def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None
         if fill == "zero":
             out[new_cols] = out[new_cols].fillna(0)
         elif fill == "ffill":   # the other file's last known value on or before each row's date
-            out = _fill_as_of(out, values, on, [rename.get(c, c) for c in cols], name, i, notes)
+            out = _fill_as_of(out, values, on, [rename.get(c, c) for c in cols], name, i, notes, dayfirst)
         notes.append(f"joined {name} on {on}: added {new_cols}; {int((~matched).sum())} of {len(out)} rows had no match"
                      + (f" (filled: {fill})" if fill != "none" else ""))
         df = out

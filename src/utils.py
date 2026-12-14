@@ -44,6 +44,8 @@ def config_errors(p: dict) -> list:
     if task == "forecast":   # its own section; the PyCaret options below don't apply
         from forecasting import config_errors as forecast_errors
         joins = join_errors((p.get("data") or {}).get("joins"))
+        if not isinstance((p.get("data") or {}).get("dayfirst", False), bool):
+            joins.append("data.dayfirst must be true or false")
         if not (p.get("data") or {}).get("raw_path"):
             return ["data.raw_path is required (or give a dataset_id in the API)"] + forecast_errors(p) + joins
         return forecast_errors(p) + joins
@@ -64,6 +66,8 @@ def config_errors(p: dict) -> list:
             errors.append(f"data.split is '{method}', so data.{method}_column is required")
         if split == method and col and col == data.get("target"):
             errors.append(f"data.{method}_column cannot be the target column")
+    if not isinstance(data.get("dayfirst", False), bool):
+        errors.append(f"data.dayfirst must be true or false, got {data.get('dayfirst')}")
     if data.get("leakage_check", "warn") not in LEAKAGE_ACTIONS:
         errors.append(f"data.leakage_check must be one of {list(LEAKAGE_ACTIONS)}")
     if data.get("free_text", "drop") not in FREE_TEXT_ACTIONS:
@@ -234,7 +238,8 @@ def rejoin(df, schema: dict):
     if expected and expected <= set(df.columns):
         return df, []
     notes = []
-    return apply_joins(df, schema["joins"], notes=notes), [n for n in notes if not n.startswith("joined ")]
+    out = apply_joins(df, schema["joins"], notes=notes, dayfirst=bool(schema.get("dayfirst")))
+    return out, [n for n in notes if not n.startswith("joined ")]
 
 
 def explain_frame(model, X, schema: dict, run_root: Path = None, background_rows: int = 30, method: str = "auto"):

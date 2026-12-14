@@ -350,7 +350,8 @@ data:
 |---|---|---|---|
 | `split` | `random` / `group` / `time` | random | **random**: fine when every row is an independent case. **group**: your file has several rows per customer/patient/shop. All rows of one `group_column` value go to train **or** test, never both, and the cross-validation folds respect the groups too. Otherwise the model is tested on people it already knows and the score is too high. **time**: rows happen over time (sales, fraud, sign-ups). The oldest rows train, the newest `test_size` share is the test, and CV folds always train on the past and score on the future (`fold_strategy: timeseries`). |
 | `group_column` | column name | — | Which rows belong together (e.g. `customer_id`). Used only for splitting; it is **not** a model input. |
-| `time_column` | column name | — | A date, date-time, or number (year, epoch). Used only for ordering; **not** a model input. Rows whose date can't be read are removed (with a note). |
+| `time_column` | column name | — | A date, date-time, or number (year, epoch). Used only for ordering; **not** a model input. Several date formats in one column are fine (2024-01-08, 01/09/2024, Jan 10 2024). If up to 5% of the dates can't be read, those rows are removed (with a note); if more, the run stops and shows examples. |
+| `dayfirst` | `true` / `false` | `false` | For dates like 03/04/2024: `true` = 3 April, `false` = 4 March (US order). Also used for forecast dates and the matching columns of joins. |
 | `leakage_check` | `warn` / `drop` / `off` | warn | Scores every column **on its own** against the target (out-of-fold, on the training rows only). A column that alone almost perfectly predicts the answer is usually recorded *after* the outcome (`refund_amount` for fraud, `cancellation_date` for churn). `warn` prints a warning and shows it in the UI; `drop` removes such columns automatically. |
 | `leakage_threshold` | 0.5 – 1 | 0.98 | Flag a column if it alone reaches this AUC (classification) or R² (regression). The strongest honest columns we have seen (credit-card fraud V14) reach ~0.95; real leaks score 0.99+. |
 
@@ -1152,6 +1153,7 @@ Note: plain `predict_model` uses the 50% cut-off. To use the saved one (and the 
 | `WARNING: 'x' alone predicts <target> with AUC 0.99` | Probably a leak: check the column is known *before* the outcome. If not, add it to `drop_columns` (or `leakage_check: drop`). If it's honest, raise `leakage_threshold`. |
 | `predict.py`: `missing column(s) the model was trained on` | The new file must have every training column (the error lists them). The target column is not needed. |
 | `data.split is 'group', so data.group_column is required` | Set `group_column` (or `time_column` for `split: time`). |
+| `'when': 30 of 300 values (10%) could not be read as dates, e.g. [...]` | Some dates are typos or in a format pandas can't read. Fix or empty them in the file. If dates are written day first (31/12/2024), set `data.dayfirst: true`. |
 | UI asks for an "access token" | Login is switched on (`api_token` or user accounts in `configuration.json`); ask whoever runs the server for your token. |
 | Upload fails with "larger than the … MB limit" | Raise `max_upload_mb` in `configuration.json` and restart the server. |
 

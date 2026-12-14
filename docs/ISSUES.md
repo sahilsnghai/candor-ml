@@ -74,12 +74,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 
 ### Data correctness
 
-### DATA-1 · High · Open
+### DATA-1 · High · Fixed
 **Problem:** [#5] Mixed date formats silently drop rows: pandas guesses one format from the first value and the rest become empty.
 **Proof:** Review: 300 rows in 3 formats with `split: time` → "removed 200 rows whose 'when' could not be read". Run completed.
 **Fix plan:** `parse_time` reads with `format="mixed"` and an optional `data.dayfirst`; if more than 5% of non-empty values still can't be read, the run stops with a plain message and 3 example values. Used by the split, the forecast ingest and join keys.
 **Done when:** 300 rows in 3 formats all parse; >5% unreadable stops with examples.
-**Test:** `tests/test_checks_review.py::test_mixed_date_formats_all_read`, `::test_unreadable_dates_stop_the_run`
+**Test:** `tests/test_checks_review.py::test_mixed_date_formats_all_read`, `::test_unreadable_dates_stop_the_run`, `::test_a_few_unreadable_dates_are_removed_with_a_note`, `::test_dayfirst_option`, `::test_join_keys_in_mixed_formats`, `::test_dayfirst_is_validated`, `::test_ingest_keeps_every_row_with_mixed_dates`
 
 ### DATA-2 · High · Fixed
 **Problem:** [#4] Join `fill: ffill` sorts the keys as text (wrong order for non-ISO dates) and then runs `bfill`, copying later values into earlier rows.

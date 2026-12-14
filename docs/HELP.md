@@ -198,6 +198,7 @@ For each option: what it does, the default, and when to change it. If you are no
 | How to pick the exam rows (`data.split`) | random | **random**: each row is an independent case (one row per customer). **group**: the file has several rows for the same customer / patient / shop; all rows of one group go to training **or** exam, never both. **time**: rows happen over time; the oldest rows train and the newest rows are the exam, exactly like real use. |
 | Group column (`data.group_column`) | – | Needed for `group`, for example `customer_id`. Used only to split, not as an input. |
 | Date / time column (`data.time_column`) | – | Needed for `time`. Used only to order rows, not as an input. |
+| Dates are written day first (`data.dayfirst`) | off | For dates like 03/04/2024: on = 3 April, off = 4 March. Several formats in one column are read anyway; if more than 5% of the dates can't be read, the run stops and shows examples. |
 | Check for answer-revealing columns (`data.leakage_check`) | warn | Tests every column alone. A column that alone predicts the answer almost perfectly is suspicious. `warn` shows it; `drop` removes it; `off` skips the check. |
 | Suspicion level (`data.leakage_threshold`) | 0.98 | A column is flagged when its score alone reaches this. Honest strong columns rarely pass 0.95; real leaks usually score 0.99+. |
 | Columns with sentences (`data.free_text`) | drop | Columns like "complaint text". `drop` removes them; `use` turns words into numbers (TF-IDF: how often each word appears); `keep` treats each sentence as a category (rarely useful). |
@@ -285,6 +286,7 @@ The cut-off only moves away from 50% when it **clearly and reliably** helps: it 
 | Option | Default | Meaning |
 |---|---|---|
 | Date / time column (`forecast.time_column`) | – | The column with the date of each row |
+| Dates are written day first (`data.dayfirst`) | off | As above, for the forecast's date column and the joins |
 | Series columns (`forecast.id_column`) | none | Several series in one file: the column(s) saying **which series** a row belongs to. Tick two (store + product) for one series per pair. None = one series. **Never** a column that changes over time like a promotion count or a price: that cuts your series into meaningless pieces (the tool warns loudly, and the pickers don't let one column be in both lists). |
 | How far ahead (`forecast.horizon`) | 14 | Steps to forecast (days, if the data is daily). The last this-many steps of each series are the exam. |
 | How often is there a value? (`forecast.freq`) | detect | Every hour / day / week / month... **Leave it on "Detect automatically"** unless detection fails. Never pick something finer than your dates (e.g. "Every hour" for daily sales): that makes 23 of every 24 steps empty. The tool stops at once and tells you the right one. A coarser choice (weekly for daily data) adds the days up into weeks. |

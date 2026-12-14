@@ -48,7 +48,7 @@ from app.users import LOCAL, Users, can_change, can_see
 
 CODE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CODE_ROOT / "src"))
-from checks import data_quality, leakage_report  # noqa: E402
+from checks import data_quality, leakage_report, parse_time  # noqa: E402
 from storage_cleanup import cleanup  # noqa: E402
 from utils import LOWER_IS_BETTER, config_errors  # noqa: E402
 import settings  # noqa: E402
@@ -245,7 +245,7 @@ def profile(df: pd.DataFrame) -> list:
             sample = s.dropna().astype(str).head(200)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                looks_like_date = bool(pd.to_datetime(sample, errors="coerce").notna().mean() > 0.9)
+                looks_like_date = bool(parse_time(sample).notna().mean() > 0.9)   # several formats are fine
         cols.append({
             "name": c,
             "kind": "number" if numeric else "text",

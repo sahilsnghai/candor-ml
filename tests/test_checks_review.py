@@ -1,0 +1,78 @@
+"""Checks added after the 2026-12-14 review: dates (DATA-1, DATA-3), honesty warnings (ML-1..ML-4, EXAM-3),
+drift per row (REL-3). Fast: no PyCaret."""
+import numpy as np
+import pandas as pd
+import pytest
+
+from checks import apply_joins, parse_time, read_dates, split_data
+
+
+# ---------------------------------------------------------------- DATA-1: mixed date formats
+def three_formats(n=300):
+    days = pd.date_range("2024-01-01", periods=n)
+    fmt = ["%Y-%m-%d", "%m/%d/%Y", "%b %d %Y"]
+    return days, pd.Series([d.strftime(fmt[i % 3]) for i, d in enumerate(days)])
+
+
+def test_mixed_date_formats_all_read():
+    days, text = three_formats()
+    assert (read_dates(text, "when") == days).all()
+    df = pd.DataFrame({"when": text, "x": range(300), "y": [0, 1] * 150})
+    train, test, notes = split_data(df, "y", "classification", method="time", time_column="when", test_size=0.25)
+    assert len(train) + len(test) == 300 and not any("removed" in n for n in notes)
+
+
+def test_unreadable_dates_stop_the_run():
+    _, text = three_formats()
+    text[::10] = "unknown"                                   # 10% unreadable
+    with pytest.raises(ValueError) as e:
+        read_dates(text, "when")
+    msg = str(e.value)
+    assert "'when'" in msg and "30 of 300" in msg and msg.count("unknown") >= 1 and "dayfirst" in msg
+
+
+def test_a_few_unreadable_dates_are_removed_with_a_note():
+    _, text = three_formats()
+    text[:6] = "??"                                           # 2%: removed, with a note
+    df = pd.DataFrame({"when": text, "y": [0, 1] * 150})
+    train, test, notes = split_data(df, "y", "classification", method="time", time_column="when", test_size=0.2)
+    assert len(train) + len(test) == 294 and any("removed 6 rows" in n for n in notes)
+
+
+def test_dayfirst_option():
+    text = pd.Series(["03/04/2024", "13/04/2024", "2024-04-20"])
+    assert list(read_dates(text, "d", dayfirst=True).dt.month) == [4, 4, 4]
+    assert read_dates(pd.Series(["03/04/2024"]), "d").iloc[0].month == 3    # US order by default
+
+
+def test_numbers_stay_numbers_and_empty_values_are_not_counted():
+    assert list(parse_time(pd.Series([2001, 2002]))) == [2001.0, 2002.0]
+    s = pd.Series(["2024-01-01", None, "", "2024-01-03"])
+    out = read_dates(s, "d")
+    assert out.notna().sum() == 2
+
+
+def test_join_keys_in_mixed_formats(tmp_path):
+    oil = pd.DataFrame({"date": ["2024-01-01", "2024-01-03"], "price": [70.0, 72.0]})
+    oil.to_csv(tmp_path / "oil.csv", index=False)
+    sales = pd.DataFrame({"date": ["2024-01-02", "01/04/2024", "Jan 3 2024"], "sales": [1, 2, 3]})
+    out = apply_joins(sales, [{"path": str(tmp_path / "oil.csv"), "on": ["date"], "fill": "ffill"}])
+    assert list(out["price"]) == [70.0, 72.0, 72.0]
+
+
+def test_dayfirst_is_validated():
+    import yaml
+    from conftest import ROOT
+    from utils import config_errors
+    p = yaml.safe_load((ROOT / "params.yaml").read_text())
+    p["data"]["dayfirst"] = "yes"
+    assert any("dayfirst" in e for e in config_errors(p))
+
+
+def test_ingest_keeps_every_row_with_mixed_dates(tmp_path):
+    from test_test_rows import ingest
+    _, text = three_formats()
+    df = pd.DataFrame({"when": text, "x": np.arange(300), "y": ["a", "b"] * 150})
+    train, test, checks = ingest(tmp_path, df, target="y", split="time", time_column="when", test_size=0.2,
+                                 leakage_check="off")
+    assert len(train) + len(test) == 300

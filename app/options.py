@@ -327,6 +327,11 @@ SECTIONS = [
              "show_if": {"data.split": "time"},
              "help": "A date (2024-03-01), date-time, or number like a year. Used to order the rows, "
                      "not as an input to the model."},
+            {"key": "data.dayfirst", "type": "bool", "label": "Dates are written day first (31/12/2024)",
+             "default": False, "advanced": True, "show_if": {"data.split": "time"},
+             "help": "Only matters for dates like 03/04/2024: ticked = 3 April, not ticked = 4 March (US order). "
+                     "Dates in several formats in one column are read anyway; if more than 5% still can't be read, "
+                     "the run stops and shows examples instead of quietly dropping rows."},
             {"key": "data.leakage_check", "type": "select", "label": "Check for answer-revealing columns",
              "default": "warn",
              "help": "Some columns are only known AFTER the outcome (e.g. 'refund_amount' when predicting fraud). "
@@ -619,6 +624,11 @@ SECTIONS = [
         "fields": [
             {"key": "forecast.time_column", "type": "column", "nullable": True, "label": "Date / time column",
              "help": "The column with the date or time of each row, e.g. 2024-03-01 or 2024-03-01 14:00."},
+            {"key": "data.dayfirst", "type": "bool", "label": "Dates are written day first (31/12/2024)",
+             "default": False, "advanced": True,
+             "help": "Only matters for dates like 03/04/2024: ticked = 3 April, not ticked = 4 March (US order). "
+                     "Dates in several formats in one column are read anyway; if more than 5% still can't be read, "
+                     "the run stops and shows examples instead of quietly dropping rows."},
             {"key": "forecast.id_column", "type": "column_list", "default": [],
              "exclude": ["forecast.covariates", "forecast.time_column"], "label": "Series columns (optional)",
              "help": "If the file holds several series (one per shop, product, sensor), the column(s) that say which. "

@@ -28,7 +28,7 @@ os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
 os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 import pandas as pd
 
-from checks import apply_joins, bootstrap_ci, parse_time
+from checks import apply_joins, bootstrap_ci, read_dates
 from utils import ROOT, exam_print, fail, progress, resolved_joins, start_exam_log
 
 ID, TS = "item_id", "timestamp"   # internal column names in data/processed/*.csv
@@ -158,7 +158,7 @@ def prepare(df: pd.DataFrame, p: dict, notes: list) -> pd.DataFrame:
     if missing:
         raise ValueError(f"column(s) {missing} not found. Columns are: {list(df.columns)}")
     series = df[ids].astype(str).agg(" | ".join, axis=1) if ids else SINGLE
-    out = pd.DataFrame({ID: series, TS: parse_time(df[time_col])})
+    out = pd.DataFrame({ID: series, TS: read_dates(df[time_col], time_col, dayfirst=bool(p["data"].get("dayfirst")))})
     if pd.api.types.is_numeric_dtype(out[TS]):
         raise ValueError(f"forecast.time_column '{time_col}' must contain dates (e.g. 2024-03-01), not plain numbers")
     out[target] = pd.to_numeric(df[target], errors="coerce")
@@ -251,7 +251,7 @@ def ingest(p: dict):
     notes, warnings = [], []
     try:
         if p["data"].get("joins"):
-            df = apply_joins(df, p["data"]["joins"], base_dir=ROOT, notes=notes)
+            df = apply_joins(df, p["data"]["joins"], base_dir=ROOT, notes=notes, dayfirst=bool(p["data"].get("dayfirst")))
         rows_before = len(df)
         long = prepare(df, p, notes)
     except ValueError as e:
@@ -405,7 +405,7 @@ def train(p: dict):
               indent=2)
     schema = {"task": "forecast", "target": target, "time_column": time_col, "id_column": id_col,
               "covariates": covs, "freq": checks["freq"], "horizon": checks["horizon"], "features": [],
-              "threshold": None, "joins": resolved_joins(p["data"].get("joins"))}
+              "threshold": None, "joins": resolved_joins(p["data"].get("joins")), "dayfirst": bool(p["data"].get("dayfirst"))}
     json.dump(schema, open(ROOT / "models/schema.json", "w"), indent=2)
     (reports / "plots").mkdir(exist_ok=True)
     summary["train_seconds"] = round(time.time() - t0, 1)
@@ -519,7 +519,7 @@ def predict_future(p: dict, schema: dict, df: pd.DataFrame) -> pd.DataFrame:
     target, covs, freq, h = schema["target"], schema["covariates"], schema["freq"], schema["horizon"]
     notes = []
     if schema.get("joins"):
-        df = apply_joins(df, schema["joins"], notes=notes)
+        df = apply_joins(df, schema["joins"], notes=notes, dayfirst=bool(schema.get("dayfirst")))
     long = prepare(df, p, notes)
     future = long[long[target].isna()]
     hist = long[long[target].notna()]

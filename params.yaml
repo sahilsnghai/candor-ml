@@ -20,6 +20,7 @@ data:
                               #   time:  oldest rows train, newest rows test
   group_column: null          # e.g. customer_id   (needed when split: group)
   time_column: null           # e.g. order_date    (needed when split: time)
+  dayfirst: false             # dates like 03/04/2024: true = 3 April, false = 4 March (also forecasts, joins)
   leakage_check: warn         # warn | drop | off  - flags columns that alone give away the answer
   leakage_threshold: 0.98     # flag a column if it alone scores AUC / R2 >= this
   free_text: drop             # drop | use | keep - long sentence columns (comments, descriptions)

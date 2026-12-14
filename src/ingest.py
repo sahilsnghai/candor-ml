@@ -25,7 +25,7 @@ print(f"Loaded {df.shape[0]} rows x {df.shape[1]} columns from {d['raw_path']}")
 join_notes = []
 if d.get("joins"):   # columns from other files (holidays, prices, store details), matched on key columns
     try:
-        df = apply_joins(df, d["joins"], base_dir=ROOT, notes=join_notes)
+        df = apply_joins(df, d["joins"], base_dir=ROOT, notes=join_notes, dayfirst=bool(d.get("dayfirst")))
     except ValueError as e:
         fail(str(e))
     for n in join_notes:
@@ -86,7 +86,7 @@ try:
     train, test, split_notes = split_data(
         df, target, b["task"], method=split, test_size=d["test_size"],
         random_state=b["random_state"], stratify=d.get("stratify", True),
-        group_column=group_col, time_column=time_col)
+        group_column=group_col, time_column=time_col, dayfirst=bool(d.get("dayfirst")))
 except ValueError as e:
     fail(str(e))
 for n in split_notes:
