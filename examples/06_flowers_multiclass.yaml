@@ -1,0 +1,32 @@
+# EXAMPLE 06 - MULTI-CLASS classification (3 flower species)
+# Data: data/raw/flowers.csv (150 rows, 4 numeric columns)
+# Why these choices:
+#   - SMALL data (150 rows): distance/margin models (knn, svm) shine here,
+#     and 10 folds give a more reliable score than 5 on small data.
+#   - Classes are balanced, so Accuracy is a fine metric.
+#   - No missing values -> imputation settings don't matter.
+base:
+  task: classification
+  random_state: 42
+data:
+  raw_path: data/raw/flowers.csv
+  target: species
+  test_size: 0.2
+  stratify: true
+  drop_columns: []
+  drop_duplicates: false
+preprocess:
+  normalize: true
+  normalize_method: zscore
+compare:
+  models: [lr, knn, nb, svm, dt, rf]
+  sort_metric: Accuracy
+  fold: 10
+tune:
+  enabled: true
+  n_iter: 25
+  choose_better: true
+ensemble:
+  method: none
+reports:
+  plots: [confusion_matrix, decision_boundary]

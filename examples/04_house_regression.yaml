@@ -1,0 +1,40 @@
+# EXAMPLE 04 - REGRESSION (predict house price in lakh)
+# Data: data/raw/house.csv
+# Why these choices:
+#   - task: regression and a regression metric (RMSE). Accuracy/F1 would error.
+#   - remove_outliers: 1% of prices are 4x too high (data errors). Removing them
+#     from TRAINING ONLY stops the model from chasing them.
+#   - linear models (lr, ridge, lasso) + tree models, to see which family wins.
+#   - median imputation: robust when the column has outliers.
+base:
+  task: regression
+  random_state: 42
+data:
+  raw_path: data/raw/house.csv
+  target: price_lakh
+  test_size: 0.2
+  stratify: false            # stratify is for classification only
+  drop_columns: [house_id]
+  drop_duplicates: true
+preprocess:
+  numeric_imputation: median
+  categorical_imputation: mode
+  normalize: true
+  normalize_method: zscore
+  remove_outliers: true
+  outliers_threshold: 0.02
+compare:
+  models: [lr, ridge, lasso, rf, et, lightgbm]
+  sort_metric: RMSE
+  fold: 5
+tune:
+  enabled: true
+  n_iter: 20
+  search_library: scikit-learn
+  search_algorithm: random
+  choose_better: true
+  custom_grid: null
+ensemble:
+  method: none
+reports:
+  plots: [residuals, error, feature]

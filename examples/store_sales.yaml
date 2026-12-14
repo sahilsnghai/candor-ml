@@ -1,0 +1,27 @@
+# Kaggle "Store Sales - Time Series Forecasting" (Corporación Favorita, Ecuador)
+# https://www.kaggle.com/competitions/store-sales-time-series-forecasting/data
+# Put the competition's train.csv in data/raw/store-sales/ as store_sales_train.csv, then:
+#   cp examples/store_sales.yaml params.yaml && dvc repro        (or python src/ingest.py && ... )
+# 54 stores x 33 product families = 1,782 daily series, 2013-01-01 .. 2017-08-15 (~3M rows).
+# The competition forecasts 16 days and is scored by RMSLE (top public scores are around 0.38).
+
+base:
+  task: forecast
+  random_state: 42
+
+data:
+  raw_path: data/raw/store-sales/store_sales_train.csv
+  target: sales
+
+forecast:
+  time_column: date
+  id_column: [store_nbr, family]      # one series per store + product family
+  horizon: 16                         # same as the competition
+  freq: D
+  covariates: [onpromotion]           # number of items on promotion: known in advance
+  aggregate: sum
+  metric: RMSLE                       # the competition's score
+  models: [seasonal_naive, auto_ets, lightgbm, per_step_lightgbm, tide, chronos_bolt_small, timesfm3]
+  backtest_windows: 1
+  ensemble: true
+  time_limit: 90                      # minutes for the whole race (CPU)

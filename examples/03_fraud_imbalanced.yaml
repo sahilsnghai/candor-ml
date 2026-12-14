@@ -1,0 +1,43 @@
+# EXAMPLE 03 - Highly IMBALANCED classification (fraud detection, ~3% fraud)
+# Data: data/raw/fraud.csv
+# Why these choices:
+#   - Accuracy is useless here: predicting "never fraud" already gives 97%.
+#     We sort by Recall-friendly F1 and also watch AUC.
+#   - fix_imbalance + SMOTE creates synthetic fraud rows (ONLY inside training folds,
+#     PyCaret never touches the test data with it).
+#   - robust scaling, because transaction amounts have huge outliers.
+#   - transformation makes the very skewed "amount" column more normal for lr.
+base:
+  task: classification
+  random_state: 42
+data:
+  raw_path: data/raw/fraud.csv
+  target: is_fraud
+  test_size: 0.25            # a bit bigger test set so it has enough fraud rows
+  stratify: true             # VERY important for imbalanced data
+  drop_columns: [txn_id]
+  drop_duplicates: true
+preprocess:
+  numeric_imputation: median
+  categorical_imputation: mode
+  normalize: true
+  normalize_method: robust
+  transformation: true
+  transformation_method: yeo-johnson
+  fix_imbalance: true
+  fix_imbalance_method: SMOTE
+compare:
+  models: [lr, rf, et, lightgbm]
+  sort_metric: F1
+  fold: 5
+tune:
+  enabled: true
+  n_iter: 15
+  search_library: scikit-learn
+  search_algorithm: random
+  choose_better: true
+  custom_grid: null
+ensemble:
+  method: none
+reports:
+  plots: [confusion_matrix, pr, auc]

@@ -1,0 +1,27 @@
+# EXAMPLE 02 - FAST DEBUG RUN (use this first on any new dataset)
+# Goal: check the pipeline works end-to-end in ~20 seconds, not to get the best model.
+# Why: 2 fast models, 3 folds, no tuning, no plots.
+base:
+  task: classification
+  random_state: 42
+data:
+  raw_path: data/raw/churn.csv
+  target: churn
+  test_size: 0.2
+  stratify: true
+  drop_columns: [customer_id]
+  drop_duplicates: true
+preprocess:
+  numeric_imputation: median
+  categorical_imputation: mode
+  normalize: true
+compare:
+  models: [lr, dt]
+  sort_metric: Accuracy
+  fold: 3
+tune:
+  enabled: false
+ensemble:
+  method: none
+reports:
+  plots: []

@@ -1,0 +1,119 @@
+"""Forecasting (base.task: forecast). Needs the optional extra: uv sync --extra timeseries."""
+import copy
+import subprocess
+import sys
+
+import numpy as np
+import pandas as pd
+import pytest
+import yaml
+
+from conftest import ROOT, run_pipeline
+from utils import config_errors
+
+BASE = yaml.safe_load((ROOT / "params.yaml").read_text())
+
+
+def shops(days=160, seed=0):
+    rng = np.random.default_rng(seed)
+    out = []
+    for shop, level in (("A", 100), ("B", 40)):
+        promo = (rng.random(days) < 0.15).astype(int)
+        t = np.arange(days)
+        y = level + 10 * np.sin(2 * np.pi * t / 7) + 0.1 * t + 25 * promo + rng.normal(0, 2, days)
+        out.append(pd.DataFrame({"date": pd.date_range("2024-01-01", periods=days).astype(str), "shop": shop,
+                                 "sales": y.round(1), "promo": promo}))
+    return pd.concat(out, ignore_index=True)
+
+
+def test_forecast_config_validation():
+    p = copy.deepcopy(BASE)
+    p["base"]["task"] = "forecast"
+    p["data"]["target"] = "sales"
+    assert any("time_column is required" in e for e in config_errors(p))
+    p["forecast"].update(time_column="date", models=["ets", "nope"], horizon=0)
+    errs = " ".join(config_errors(p))
+    assert "unknown model(s) ['nope']" in errs and "horizon" in errs
+    p["forecast"].update(models=["ets", "timesfm3"], horizon=7)
+    assert config_errors(p) == []
+
+
+@pytest.mark.slow
+def test_forecast_end_to_end_with_covariate_and_future(tmp_path):
+    pytest.importorskip("autogluon.timeseries")
+    csv = tmp_path / "shops.csv"
+    shops().to_csv(csv, index=False)
+    run = tmp_path / "run"
+    out = run_pipeline(run, csv, {
+        "base": {"task": "forecast"}, "data": {"target": "sales"},
+        "forecast": {"time_column": "date", "id_column": "shop", "horizon": 7, "covariates": ["promo"],
+                     "models": ["seasonal_naive", "ets", "timesfm3"], "backtest_windows": 1}})
+    m, s = out["metrics"], out["summary"]
+    assert s["forecast"]["series"] == 2 and s["test_rows"] == 14
+    assert m["mae"] < s["baseline_mae"]                     # beats "repeat the last season"
+    assert 0.5 <= m["coverage"] <= 1.0
+    board = pd.read_csv(run / "reports/model_comparison.csv")
+    assert {"TimesFM 3 (Google, zero-shot)", "Exponential smoothing (ETS)"} <= set(board.Model)
+    assert (run / "reports/plots/forecast.png").exists()
+
+    # the future: history + 7 future rows per shop with the planned promo and an empty target
+    hist = shops()
+    fut = pd.DataFrame([{"date": d, "shop": sh, "sales": np.nan, "promo": int(i % 3 == 0)}
+                        for sh in ("A", "B") for i, d in enumerate(pd.date_range("2024-06-09", periods=7).astype(str))])
+    pd.concat([hist, fut]).to_csv(run / "future.csv", index=False)
+    env = {"PIPELINE_RUN_DIR": str(run), "PYTHONWARNINGS": "ignore", "PATH": "/usr/bin:/bin"}
+    cmd = [sys.executable, str(ROOT / "src/predict.py"), "--output", str(run / "f.csv"), "--input"]
+    r = subprocess.run(cmd + [str(run / "future.csv")], cwd=run, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-2000:]
+    f = pd.read_csv(run / "f.csv")
+    assert len(f) == 14 and (f["low"] <= f["prediction"]).all() and (f["prediction"] <= f["high"]).all()
+    assert f["timestamp"].min().startswith("2024-06-09")
+    # without the future promo values: a clear error
+    hist.to_csv(run / "hist.csv", index=False)
+    r = subprocess.run(cmd + [str(run / "hist.csv")], cwd=run, env=env, capture_output=True, text=True)
+    assert r.returncode == 2 and "promo" in r.stderr
+
+
+def test_several_id_columns_make_one_series_per_combination():
+    from forecasting import prepare
+    df = pd.DataFrame({"date": ["2024-01-01", "2024-01-01", "2024-01-02", "2024-01-02"], "store": [1, 2, 1, 2],
+                       "family": ["BREAD"] * 4, "sales": [1, 2, 3, 4]})
+    p = {"data": {"target": "sales"}, "forecast": {"time_column": "date", "id_column": ["store", "family"]}}
+    out = prepare(df, p, [])
+    assert sorted(out["item_id"].unique()) == ["1 | BREAD", "2 | BREAD"]
+    q = copy.deepcopy(BASE)
+    q["base"]["task"] = "forecast"
+    q["data"]["target"] = "sales"
+    q["forecast"].update(time_column="date", id_column=["store", "family"])
+    assert config_errors(q) == []
+    q["forecast"]["id_column"] = ["store", "sales"]
+    assert any("cannot be the target" in e for e in config_errors(q))
+
+
+def test_frequency_guessed_when_a_few_dates_are_missing():
+    from forecasting import guess_freq
+    days = pd.date_range("2016-12-01", "2018-01-31", freq="D")
+    days = days[~((days.month == 12) & (days.day == 25))]          # closed on Christmas
+    long = pd.DataFrame({"item_id": "s", "timestamp": days})
+    assert guess_freq(long) == "D"
+    months = pd.DataFrame({"item_id": "s", "timestamp": pd.date_range("2020-01-01", periods=24, freq="MS")})
+    assert guess_freq(months) == "MS"
+    weeks = pd.DataFrame({"item_id": "s", "timestamp": pd.date_range("2024-01-07", periods=30, freq="W-SUN")})
+    assert guess_freq(weeks) == "W-SUN"
+
+
+def test_frequency_finer_than_the_dates_is_refused(tmp_path):
+    from forecasting import _step
+    assert _step("h") < _step("D") < _step("W") < _step("MS")
+    df = shops(60)
+    df.to_csv(tmp_path / "s.csv", index=False)
+    p = copy.deepcopy(BASE)
+    p["base"]["task"] = "forecast"
+    p["data"].update(target="sales", raw_path=str(tmp_path / "s.csv"))
+    p["forecast"].update(time_column="date", id_column="shop", horizon=7, freq="h", models=["seasonal_naive"])
+    (tmp_path / "params.yaml").write_text(yaml.safe_dump(p))
+    env = {"PIPELINE_RUN_DIR": str(tmp_path), "PYTHONWARNINGS": "ignore", "PATH": "/usr/bin:/bin"}
+    r = subprocess.run([sys.executable, str(ROOT / "src/ingest.py")], cwd=tmp_path, env=env, capture_output=True, text=True)
+    if "optional time-series libraries" in r.stderr:
+        pytest.skip("timeseries extra not installed")
+    assert r.returncode == 1 and "is set to 'h', but your dates are about one per 'D'" in r.stderr

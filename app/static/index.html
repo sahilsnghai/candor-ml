@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Auto ML Pipeline</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><text y=%2214%22 font-size=%2214%22>◆</text></svg>">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/new"><span class="logo">◆</span> Auto ML Pipeline</a>
+    <nav>
+      <a href="#/new" class="btn btn-primary btn-sm">+ New run</a>
+      <a href="#/compare" class="btn btn-ghost btn-sm">Compare runs</a>
+      <a href="#/registry" class="btn btn-ghost btn-sm">Models in use</a>
+      <a href="#/help" class="btn btn-ghost btn-sm">Help</a>
+      <a href="/docs" target="_blank" class="btn btn-ghost btn-sm">API docs ↗</a>
+      <span id="me" class="small"></span>
+    </nav>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="side-title">Runs</div>
+      <div id="runs-list" class="runs-list"><div class="muted small pad">No runs yet</div></div>
+    </aside>
+    <main id="view" class="main"></main>
+  </div>
+
+  <div id="lightbox" class="lightbox hidden" onclick="this.classList.add('hidden')">
+    <img id="lightbox-img" alt="">
+  </div>
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/js/core.js"></script>
+  <script src="/static/js/form.js"></script>
+  <script src="/static/js/side.js"></script>
+  <script src="/static/js/job.js"></script>
+  <script src="/static/js/compare.js"></script>
+  <script src="/static/js/registry.js"></script>
+  <script src="/static/js/help.js"></script>
+  <script src="/static/js/main.js"></script>
+</body>
+</html>

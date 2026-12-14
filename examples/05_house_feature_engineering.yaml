@@ -1,0 +1,46 @@
+# EXAMPLE 05 - REGRESSION with automatic FEATURE ENGINEERING
+# Same data as 04, but we let PyCaret create new features and drop redundant ones.
+# Why these choices:
+#   - polynomial_features: creates area*bedrooms, area^2 ... helps LINEAR models
+#     learn curves. (Tree models usually don't need it.)
+#   - remove_multicollinearity: drops one of two columns that are >90% correlated.
+#   - feature_selection is NOT used: PyCaret 3.x crashes when it is combined with
+#     polynomial_features. remove_multicollinearity does the trimming instead.
+#   - remove_outliers is OFF: PyCaret 3.x crashes when it is combined with
+#     polynomial_features. transform_target squashes the extreme prices instead
+#     (it is applied to the target, so predictions come back in normal lakh units).
+#   - sort by MAE: "average error in lakh" is easy to explain to a business person.
+base:
+  task: regression
+  random_state: 42
+data:
+  raw_path: data/raw/house.csv
+  target: price_lakh
+  test_size: 0.2
+  stratify: false
+  drop_columns: [house_id]
+  drop_duplicates: true
+preprocess:
+  numeric_imputation: median
+  categorical_imputation: mode
+  normalize: true
+  normalize_method: minmax
+  remove_outliers: false       # must stay false when polynomial_features is true
+  transform_target: true       # regression only: reshape the skewed price column
+  polynomial_features: true
+  polynomial_degree: 2
+  remove_multicollinearity: true
+  multicollinearity_threshold: 0.9
+  feature_selection: false     # must stay false when polynomial_features is true
+compare:
+  models: [lr, ridge, lasso, lightgbm]
+  sort_metric: MAE
+  fold: 5
+tune:
+  enabled: true
+  n_iter: 15
+  choose_better: true
+ensemble:
+  method: none
+reports:
+  plots: [residuals, feature]

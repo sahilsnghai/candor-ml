@@ -1,0 +1,31 @@
+# Python / tools
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+.DS_Store
+
+# Logs written by PyCaret / CatBoost / MLflow
+logs.log
+catboost_info/
+mlruns/
+mlflow.db
+
+# UI / API data: uploaded datasets, runs, job database, users file (tokens)
+storage/
+
+# Your data and pipeline outputs (DVC tracks data; outputs are re-created by `dvc repro`)
+data/raw/*
+!data/raw/.gitkeep
+data/processed/
+models/
+reports/
+predictions.csv
+/dvc.lock
+.dvc/cache/
+.dvc/tmp/

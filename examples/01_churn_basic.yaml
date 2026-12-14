@@ -1,0 +1,38 @@
+# EXAMPLE 01 - Basic binary classification (customer churn)
+# Data: data/raw/churn.csv  -> will the customer leave? (yes / no)
+# Why these choices:
+#   - 5 common models give a fair spread: linear, single tree, 2 forests, boosting
+#   - F1 instead of Accuracy because only ~20% customers churn
+#   - simple mean/mode imputation is enough for 5% missing values
+base:
+  task: classification
+  random_state: 42
+data:
+  raw_path: data/raw/churn.csv
+  target: churn
+  test_size: 0.2
+  stratify: true
+  drop_columns: [customer_id]
+  drop_duplicates: true
+preprocess:
+  imputation_type: simple
+  numeric_imputation: mean
+  categorical_imputation: mode
+  normalize: true
+  normalize_method: zscore
+compare:
+  models: [lr, dt, rf, et, lightgbm]
+  sort_metric: F1
+  fold: 5
+tune:
+  enabled: true
+  n_iter: 20
+  search_library: scikit-learn
+  search_algorithm: random
+  choose_better: true
+  custom_grid: null
+ensemble:
+  method: none
+  top_n: 3
+reports:
+  plots: [feature, confusion_matrix, auc]

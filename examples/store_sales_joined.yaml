@@ -1,0 +1,34 @@
+# Kaggle Store Sales with extra files joined in (data.joins): national holidays and oil prices.
+# Same as store_sales.yaml, plus two columns "known in advance". Files from the competition zip, in data/raw/store-sales/.
+# Note: oil prices are NOT really known in advance; here the real prices of the test days are used, which is
+# fine for learning and for the Kaggle test period, but in real life you would need an oil-price forecast.
+
+base:
+  task: forecast
+  random_state: 42
+
+data:
+  raw_path: data/raw/store-sales/store_sales_train.csv
+  target: sales
+  joins:
+    - path: data/raw/store-sales/holidays_events.csv
+      on: [date]
+      where: {locale: National, transferred: false}   # only national days off that really happened that day
+      columns: []                                     # bring no text columns, only the 1/0 flag below
+      duplicates: first                               # some dates have two national events
+      indicator: is_national_holiday
+    - path: data/raw/store-sales/oil.csv
+      on: [date]
+      fill: ffill                                     # no oil price on weekends: use Friday's
+
+forecast:
+  time_column: date
+  id_column: [store_nbr, family]
+  horizon: 16
+  freq: D
+  covariates: [onpromotion, is_national_holiday, dcoilwtico]
+  aggregate: sum
+  metric: RMSLE
+  models: [seasonal_naive, ets, lightgbm, chronos_bolt_small, timesfm3]
+  backtest_windows: 2
+  ensemble: true

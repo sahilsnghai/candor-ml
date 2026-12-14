@@ -1,0 +1,70 @@
+# The pipeline. DVC re-runs a stage ONLY when something in its deps/params changed.
+stages:
+  ingest:
+    cmd: python src/ingest.py
+    deps:
+      - src/ingest.py
+      - src/checks.py
+      - src/utils.py
+      - ${data.raw_path}
+      # files in data.joins are read too: list them here so DVC re-runs when they change, e.g.
+      # - data/raw/store-sales/holidays_events.csv
+    params:
+      - base
+      - data
+      - forecast
+    outs:
+      - data/processed
+      - reports/manifest.json:
+          cache: false
+
+  train:
+    cmd: python src/train.py
+    deps:
+      - src/train.py
+      - src/checks.py
+      - src/utils.py
+      - data/processed
+    params:
+      - base
+      - data.target
+      - data.split
+      - data.group_column
+      - data.time_column
+      - preprocess
+      - compare
+      - tune
+      - ensemble
+      - reports
+      - threshold
+      - forecast
+    outs:
+      - models             # model.pkl + schema.json + background.csv, or forecaster/ for forecasts
+      - reports/plots:
+          cache: false
+      - reports/best_model.json:
+          cache: false
+      - reports/model_comparison.csv:
+          cache: false
+      - reports/summary.json:
+          cache: false
+
+  evaluate:
+    cmd: python src/evaluate.py
+    deps:
+      - src/evaluate.py
+      - src/checks.py
+      - src/utils.py
+      - models
+      - data/processed
+    params:
+      - base.task
+      - data.target
+      - data.sensitive_columns
+      - forecast
+    outs:
+      - reports/test_predictions.csv:
+          cache: false
+    metrics:
+      - reports/metrics.json:
+          cache: false

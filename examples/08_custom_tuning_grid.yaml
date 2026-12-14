@@ -1,0 +1,42 @@
+# EXAMPLE 08 - YOUR OWN hyperparameter search space
+# Data: data/raw/churn.csv
+# Why these choices:
+#   - Only ONE model (rf) so custom_grid keys clearly belong to it.
+#     (custom_grid is applied to the WINNER; with several models the winner
+#      might not have these params and tuning will fail.)
+#   - grid search tries EVERY combination: 3 x 3 x 2 x 2 = 36 combos x 5 folds.
+#     Use random search + n_iter when the grid is large.
+#   - class_weight=balanced is a cheap alternative to SMOTE.
+base:
+  task: classification
+  random_state: 42
+data:
+  raw_path: data/raw/churn.csv
+  target: churn
+  test_size: 0.2
+  stratify: true
+  drop_columns: [customer_id]
+  drop_duplicates: true
+preprocess:
+  numeric_imputation: median
+  categorical_imputation: mode
+  normalize: false           # trees do not need scaling
+compare:
+  models: [rf]
+  sort_metric: F1
+  fold: 5
+tune:
+  enabled: true
+  search_library: scikit-learn
+  search_algorithm: grid
+  n_iter: 10                 # ignored by grid search
+  choose_better: true
+  custom_grid:
+    n_estimators: [100, 300, 500]
+    max_depth: [4, 8, null]
+    min_samples_leaf: [1, 5]
+    class_weight: [null, balanced]
+ensemble:
+  method: none
+reports:
+  plots: [feature, confusion_matrix]

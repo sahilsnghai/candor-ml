@@ -1,0 +1,16 @@
+# Python 3.11 required (PyCaret does not support 3.12+)
+# Versions are pinned on purpose: newer scikit-learn / numpy / pandas break PyCaret 3.3.
+pycaret==3.3.2
+scikit-learn==1.4.2
+numpy==1.26.4
+pandas==2.1.4
+dvc>=3.0
+pyyaml>=6.0
+six                 # needed by pycaret plots on fresh installs
+# web UI + API
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+# optional extra models - uncomment if you want them
+# xgboost
+# catboost

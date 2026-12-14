@@ -1,0 +1,131 @@
+"""
+STAGE 3 - EVALUATE
+Scores the saved model on the test set it has NEVER seen.
+Output: reports/metrics.json (shown by `dvc metrics show`)
+Two-class models are scored at the yes/no cut-off chosen in train.py (models/schema.json).
+Each score also gets a 95% confidence range (bootstrap), saved in reports/summary.json.
+With data.sensitive_columns, the scores are also broken down per group (fairness report).
+"""
+import json
+
+import numpy as np
+import pandas as pd
+from sklearn import metrics
+
+from checks import bootstrap_ci, drift_report, group_report
+from utils import ROOT, load_params, load_schema, log_to_mlflow, predict_frame, pycaret_module, progress
+
+p = load_params()
+if p["base"]["task"] == "forecast":   # time series: src/forecasting.py
+    import forecasting
+    forecasting.evaluate(p)
+    raise SystemExit(0)
+task, target = p["base"]["task"], p["data"]["target"]
+pc = pycaret_module(task)
+progress(97, "Final exam on the test data")
+
+model = pc.load_model(str(ROOT / "models/model"), verbose=False)
+test = pd.read_csv(ROOT / "data/processed/test.csv")
+schema = load_schema()
+X, y_true = test.drop(columns=[target]), test[target]
+pred_df, _ = predict_frame(pc, model, X, schema, target=target)
+X = X[[c["name"] for c in schema["features"]]] if schema else X
+y_pred = pred_df["prediction_label"]
+threshold = (schema or {}).get("threshold")
+(ROOT / "reports").mkdir(exist_ok=True)
+sample = pd.DataFrame({"actual": y_true.values, "predicted": y_pred.values})
+if "prediction_score" in pred_df:
+    sample["confidence"] = pred_df["prediction_score"].values
+sample.head(200).to_csv(ROOT / "reports/test_predictions.csv", index=False)
+
+if task == "classification":
+    avg = "binary" if y_true.nunique() == 2 else "weighted"
+    pos = sorted(y_true.unique())[-1] if avg == "binary" else 1
+    scores = {
+        "accuracy": metrics.accuracy_score(y_true, y_pred),
+        "precision": metrics.precision_score(y_true, y_pred, average=avg, pos_label=pos, zero_division=0),
+        "recall": metrics.recall_score(y_true, y_pred, average=avg, pos_label=pos, zero_division=0),
+        "f1": metrics.f1_score(y_true, y_pred, average=avg, pos_label=pos, zero_division=0),
+    }
+    proba = None
+    try:
+        proba = model.predict_proba(X)
+        if avg == "binary":
+            scores["auc"] = metrics.roc_auc_score(y_true == pos, proba[:, 1])
+        else:
+            scores["auc"] = metrics.roc_auc_score(y_true, proba, multi_class="ovr",
+                                                  labels=sorted(y_true.unique()))
+    except Exception:
+        pass
+    print(metrics.classification_report(y_true, y_pred, zero_division=0))
+    # what the same model would have scored with the plain 50% cut-off (for comparison only)
+    at_default = None
+    if avg == "binary" and threshold not in (None, 0.5) and proba is not None:
+        yt, p50 = (y_true == pos).values, proba[:, 1] >= 0.5
+        at_default = {"precision": metrics.precision_score(yt, p50, zero_division=0),
+                      "recall": metrics.recall_score(yt, p50, zero_division=0),
+                      "f1": metrics.f1_score(yt, p50, zero_division=0)}
+        at_default = {k: round(float(v), 4) for k, v in at_default.items()}
+        print(f"With the default 50% cut-off it would have been: {at_default}")
+    yt, yp = ((y_true == pos).values, (y_pred == pos).values) if avg == "binary" else (y_true.values, y_pred.values)
+    score_fns = {"accuracy": metrics.accuracy_score}
+    if avg == "binary":
+        score_fns.update(precision=lambda a, b: metrics.precision_score(a, b, zero_division=0),
+                         recall=lambda a, b: metrics.recall_score(a, b, zero_division=0),
+                         f1=lambda a, b: metrics.f1_score(a, b, zero_division=0))
+    else:
+        score_fns["f1"] = lambda a, b: metrics.f1_score(a, b, average="weighted", zero_division=0)
+else:
+    scores = {
+        "rmse": float(np.sqrt(metrics.mean_squared_error(y_true, y_pred))),
+        "mae": metrics.mean_absolute_error(y_true, y_pred),
+        "r2": metrics.r2_score(y_true, y_pred),
+        "mape": metrics.mean_absolute_percentage_error(y_true, y_pred),
+    }
+    yt, yp = y_true.values.astype(float), y_pred.values.astype(float)
+    score_fns = {"rmse": lambda a, b: float(np.sqrt(metrics.mean_squared_error(a, b))),
+                 "mae": metrics.mean_absolute_error, "r2": metrics.r2_score}
+
+scores = {k: round(float(v), 4) for k, v in scores.items()}
+(ROOT / "reports").mkdir(exist_ok=True)
+json.dump(scores, open(ROOT / "reports/metrics.json", "w"), indent=2)
+
+# Facts about the test set for the UI (which class is "positive", how rare it is)
+summary_path = ROOT / "reports/summary.json"
+summary = json.load(open(summary_path)) if summary_path.exists() else {}
+summary["test_rows"] = int(len(test))
+# does the exam data look like the training data? (matters most for the time split: the newest rows)
+summary["test_drift"] = drift_report(X, schema["features"]) if schema else []
+progress(98, "Working out how sure we can be of the scores")
+n_boot = 500 if len(test) <= 20000 else 200
+summary["test_ci"] = {k: bootstrap_ci(fn, yt, yp, n=n_boot) for k, fn in score_fns.items()}
+if task == "classification":
+    summary["threshold_used"] = threshold if avg == "binary" else None
+    if at_default:
+        summary["test_scores_at_50pct"] = at_default
+# fairness: the same test predictions, per group of each sensitive column
+groups_path = ROOT / "data/processed/test_groups.csv"
+sensitive = p["data"].get("sensitive_columns") or []
+summary["fairness"] = []
+if sensitive and groups_path.exists():
+    groups = pd.read_csv(groups_path)
+    positive = pos if task == "classification" and avg == "binary" else None
+    for c in sensitive:
+        if c in groups.columns:
+            summary["fairness"].append(group_report(y_true.values, y_pred.values, groups[c], task,
+                                                    positive=positive, column=c))
+    for r in summary["fairness"]:
+        for w in r["warnings"]:
+            print(f"FAIRNESS: {w}")
+if task == "classification":
+    counts = y_true.value_counts()
+    summary["test_class_counts"] = {str(k): int(v) for k, v in counts.items()}
+    if avg == "binary":
+        summary["positive_label"] = str(pos)
+        summary["positive_rate"] = round(float((y_true == pos).mean()), 4)
+    # accuracy of a "model" that always predicts the most common answer
+    summary["majority_baseline_accuracy"] = round(float(counts.max() / len(y_true)), 4)
+json.dump(summary, open(summary_path, "w"), indent=2)
+print("TEST SCORES:", scores)
+log_to_mlflow(p)
+progress(100, "Done")

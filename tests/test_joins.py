@@ -1,0 +1,151 @@
+"""Joining other files (data.joins): rules, validation, pipeline, prediction, API."""
+import copy
+import json
+import subprocess
+import sys
+
+import numpy as np
+import pandas as pd
+import pytest
+import yaml
+
+from checks import apply_joins, join_errors
+from conftest import ROOT, churn_like, run_pipeline
+from utils import config_errors
+
+BASE = yaml.safe_load((ROOT / "params.yaml").read_text())
+
+
+@pytest.fixture
+def files(tmp_path):
+    sales = pd.DataFrame({"date": ["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-06"] * 2,
+                          "store": [1] * 4 + [2] * 4, "sales": range(8)})
+    holidays = pd.DataFrame({"date": ["2024-01-01", "2024-01-01", "2024-01-06", "2024-01-03"],
+                             "type": ["Holiday", "Event", "Holiday", "Holiday"],
+                             "locale": ["National", "National", "National", "Local"]})
+    oil = pd.DataFrame({"date": ["2024-01-01", "2024-01-02", "2024-01-03"], "price": [70.0, None, 72.0]})
+    stores = pd.DataFrame({"store": [1, 2], "city": ["Quito", "Guayaquil"], "sales": [9, 9]})
+    for name, df in (("holidays", holidays), ("oil", oil), ("stores", stores)):
+        df.to_csv(tmp_path / f"{name}.csv", index=False)
+    return sales, tmp_path
+
+
+def test_duplicates_stop_with_a_clear_message_unless_a_rule_is_chosen(files):
+    sales, d = files
+    with pytest.raises(ValueError, match="2024|extra row"):
+        apply_joins(sales, [{"path": "holidays.csv", "on": ["date"]}], base_dir=d)
+    out = apply_joins(sales, [{"path": "holidays.csv", "on": "date", "duplicates": "count"}], base_dir=d)
+    assert list(out["count"].fillna(0)[:4]) == [2, 0, 1, 1] and len(out) == len(sales)
+
+
+def test_where_indicator_fill_prefix_and_clash(files):
+    sales, d = files
+    notes = []
+    out = apply_joins(sales, [
+        {"path": "holidays.csv", "on": ["date"], "where": {"locale": "national"}, "duplicates": "first",
+         "columns": ["type"], "indicator": "is_holiday", "prefix": "holiday_"},
+        {"path": "oil.csv", "on": ["date"], "fill": "ffill"},
+        {"path": "stores.csv", "on": ["store"]},
+    ], base_dir=d, notes=notes)
+    assert len(out) == len(sales) and list(out.index) == list(sales.index)
+    assert list(out["is_holiday"][:4]) == [1, 0, 0, 1]             # Local holiday on 01-03 filtered out
+    assert list(out["holiday_type"][:4].fillna("-")) == ["Holiday", "-", "-", "Holiday"]   # 'first' of two on 01-01
+    assert list(out["price"][:4]) == [70.0, 70.0, 72.0, 72.0]      # gaps carry the last known price forward
+    assert "stores_sales" in out.columns and (out["sales"] == sales["sales"]).all()   # clash renamed, not overwritten
+    assert any("already exist" in n for n in notes)
+
+
+def test_join_errors_and_missing_columns(files):
+    sales, d = files
+    assert join_errors([{"path": "x.csv"}]) and join_errors("x") and join_errors([{"path": "x", "on": ["a"], "fill": "?"}])
+    assert join_errors([{"path": "x.csv", "on": ["date"], "duplicates": "first"}]) == []
+    with pytest.raises(ValueError, match="not found in your table"):
+        apply_joins(sales, [{"path": "stores.csv", "on": ["city"]}], base_dir=d)
+    p = copy.deepcopy(BASE)
+    p["data"]["joins"] = [{"path": "x.csv"}]
+    assert any("joins #1" in e for e in config_errors(p))
+
+
+def test_forecast_rejects_a_column_in_two_roles():
+    p = copy.deepcopy(BASE)
+    p["base"]["task"] = "forecast"
+    p["data"]["target"] = "sales"
+    p["forecast"].update(time_column="date", id_column=["store_nbr", "onpromotion"], covariates=["onpromotion"])
+    assert any("series column AND a column known in advance" in e for e in config_errors(p))
+
+
+@pytest.mark.slow
+def test_classification_with_a_join_and_prediction_rejoins(tmp_path):
+    df = churn_like(1200, seed=3)
+    df["plan_id"] = np.where(df["contract"] == "month", "P1", np.where(df["contract"] == "year", "P2", "P3"))
+    plans = pd.DataFrame({"plan_id": ["P1", "P2", "P3"], "plan_price": [30, 25, 20], "plan_risk": [0.9, 0.2, 0.1]})
+    df.drop(columns=["contract"]).to_csv(tmp_path / "c.csv", index=False)
+    plans.to_csv(tmp_path / "plans.csv", index=False)
+    run = tmp_path / "run"
+    out = run_pipeline(run, tmp_path / "c.csv", {
+        "data": {"target": "churn", "drop_columns": ["customer_id"],
+                 "joins": [{"path": str(tmp_path / "plans.csv"), "on": ["plan_id"]}]},
+        "compare": {"models": ["lr"], "fold": 3}, "tune": {"enabled": False}, "reports": {"plots": []}})
+    feats = [f["name"] for f in out["schema"]["features"]]
+    assert {"plan_price", "plan_risk"} <= set(feats) and out["schema"]["joins"][0]["path"].endswith("plans.csv")
+    assert out["metrics"]["auc"] > 0.7
+    new = df.drop(columns=["churn", "contract"]).head(20)              # no plan columns: they are joined again
+    new.to_csv(run / "new.csv", index=False)
+    env = {"PIPELINE_RUN_DIR": str(run), "PYTHONWARNINGS": "ignore", "PATH": "/usr/bin:/bin"}
+    r = subprocess.run([sys.executable, str(ROOT / "src/predict.py"), "--input", str(run / "new.csv"),
+                        "--output", str(run / "p.csv")], cwd=run, env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert len(pd.read_csv(run / "p.csv")) == 20
+
+
+@pytest.mark.slow
+def test_forecast_with_joined_holidays_and_prices_and_wrong_series_warning(tmp_path):
+    pytest.importorskip("autogluon.timeseries")
+    rng = np.random.default_rng(0)
+    days = pd.date_range("2024-01-01", periods=150)
+    hol = days[rng.random(150) < 0.1]
+    price = 50 + np.cumsum(rng.normal(0, 1, 150))
+    rows = []
+    for shop, level in (("A", 100), ("B", 40)):
+        y = level + 10 * np.sin(2 * np.pi * np.arange(150) / 7) + 30 * np.isin(days, hol) - 0.5 * price + rng.normal(0, 2, 150)
+        rows.append(pd.DataFrame({"date": days.astype(str), "shop": shop, "sales": y.round(1),
+                                  "promo": (rng.random(150) < 0.2).astype(int)}))
+    pd.concat(rows).to_csv(tmp_path / "s.csv", index=False)
+    pd.DataFrame({"date": hol.astype(str), "name": "holiday"}).to_csv(tmp_path / "hol.csv", index=False)
+    oil = pd.DataFrame({"date": days.astype(str), "oil": price.round(2)})
+    oil[oil.index % 6 != 5].to_csv(tmp_path / "oil.csv", index=False)       # some days missing -> filled
+    joins = [{"path": str(tmp_path / "hol.csv"), "on": ["date"], "columns": [], "indicator": "is_holiday"},
+             {"path": str(tmp_path / "oil.csv"), "on": ["date"], "fill": "ffill"}]
+    out = run_pipeline(tmp_path / "run", tmp_path / "s.csv", {
+        "base": {"task": "forecast"}, "data": {"target": "sales", "joins": joins},
+        "forecast": {"time_column": "date", "id_column": "shop", "horizon": 7, "covariates": ["is_holiday", "oil"],
+                     "models": ["seasonal_naive", "lightgbm", "timesfm3"], "backtest_windows": 1}})
+    s = out["summary"]
+    assert s["forecast"]["covariates"] == ["is_holiday", "oil"] and s["warnings"] == []
+    assert out["metrics"]["mae"] < s["baseline_mae"]
+    assert out["schema"]["joins"][0]["indicator"] == "is_holiday"
+    checks = json.loads((tmp_path / "run/data/processed/checks.json").read_text())
+    assert any("joined hol.csv" in n for n in checks["split_notes"])
+
+    # wrong series column (promo instead of shop) -> loud warnings, not silence
+    bad = run_pipeline(tmp_path / "bad", tmp_path / "s.csv", {
+        "base": {"task": "forecast"}, "data": {"target": "sales"},
+        "forecast": {"time_column": "date", "id_column": "promo", "horizon": 7, "models": ["seasonal_naive"],
+                     "backtest_windows": 1}})
+    w = " ".join(bad["summary"]["warnings"])
+    assert "series columns are wrong" in w
+
+
+def test_unquoted_on_key_in_yaml_works(files):
+    sales, d = files
+    joins = yaml.safe_load("- path: stores.csv\n  on: [store]\n  columns: [city]\n")
+    assert True in joins[0]                                   # YAML read `on` as a boolean
+    assert join_errors(joins) == [] and joins[0]["on"] == ["store"]
+    assert "city" in apply_joins(sales, yaml.safe_load("- {path: stores.csv, on: store, columns: [city]}"), base_dir=d)
+
+
+def test_empty_columns_list_brings_only_the_indicator(files):
+    sales, d = files
+    out = apply_joins(sales, [{"path": "holidays.csv", "on": ["date"], "columns": [], "duplicates": "first",
+                               "indicator": "is_holiday"}], base_dir=d)
+    assert list(out.columns) == list(sales.columns) + ["is_holiday"]

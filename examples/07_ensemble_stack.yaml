@@ -1,0 +1,33 @@
+# EXAMPLE 07 - ENSEMBLE: combine the top 3 models
+# Data: data/raw/churn.csv
+# Why these choices:
+#   - stack: a "meta-model" (logistic regression) learns how much to trust each
+#     of the top 3 models. Often +1-2% over the best single model.
+#   - blend: simpler - just averages their probabilities. Try both with:
+#       dvc exp run -S ensemble.method=blend
+#   - tuning is off to keep run time reasonable (ensemble already costs time).
+base:
+  task: classification
+  random_state: 42
+data:
+  raw_path: data/raw/churn.csv
+  target: churn
+  test_size: 0.2
+  stratify: true
+  drop_columns: [customer_id]
+  drop_duplicates: true
+preprocess:
+  numeric_imputation: median
+  categorical_imputation: mode
+  normalize: true
+compare:
+  models: [lr, rf, et, lightgbm, ada]
+  sort_metric: AUC
+  fold: 5
+tune:
+  enabled: false
+ensemble:
+  method: stack
+  top_n: 3
+reports:
+  plots: [auc]
