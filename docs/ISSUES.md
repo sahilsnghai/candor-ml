@@ -12,10 +12,10 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 
 ### Configuration
 
-### CFG-1 · Medium · Open
+### CFG-1 · Medium · Fixed
 **Problem:** [owner request] Runtime settings (storage folder, data folders, host, port, upload limit, parallel jobs, users file, CORS, cleanup, MLflow, model cache) are scattered over environment variables read in several files, with defaults hard-coded; there is no single file to configure a deployment.
 **Proof:** `app/main.py` and `app/model_server.py` read `AUTOML_*` env vars at import; `run.sh` hard-codes the port; paths are built from the code folder.
-**Fix plan:** `app/config.py` loads `configuration.json` (repo root, or the file named by `AUTOML_CONFIG`): built-in defaults < file < `AUTOML_*` env vars. Every runtime setting lives there, with a documented example file `configuration.example.json`. `app/main.py`, `app/model_server.py`, the launcher, scripts and Docker read it. Unknown keys and wrong types stop the server with a plain message. ML settings stay in `params.yaml`.
+**Fix plan:** `src/settings.py` (shared by the CLI and the server) loads `configuration.json` (repo root, or the file named by `AUTOML_CONFIG`): built-in defaults < file < `AUTOML_*` env vars. Every runtime setting lives there, with a documented example file `configuration.example.json`. `app/main.py`, `app/model_server.py`, the launcher, scripts and Docker read it. Unknown keys and wrong types stop the server with a plain message. ML settings stay in `params.yaml`.
 **Done when:** every runtime setting can be set in `configuration.json`; env vars still override; unknown keys / wrong types are refused; README documents each key.
 **Test:** `tests/test_config_file.py::test_file_then_env_precedence`, `::test_unknown_key_refused`, `::test_storage_and_data_dirs_from_file`
 

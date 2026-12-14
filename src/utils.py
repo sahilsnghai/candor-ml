@@ -293,16 +293,17 @@ def write_manifest(p: dict):
 
 
 def log_to_mlflow(p: dict):
-    """With AUTOML_MLFLOW_URI set (e.g. file:./mlruns or http://mlflow:5000) and mlflow installed
+    """With mlflow_uri set (configuration.json or AUTOML_MLFLOW_URI) (e.g. file:./mlruns or http://mlflow:5000) and mlflow installed
     (uv sync --extra tracking), log params, test scores and the run's files. Never fails the run."""
-    uri = os.environ.get("AUTOML_MLFLOW_URI")
+    import settings
+    uri = settings.load().get("mlflow_uri")   # configuration.json or AUTOML_MLFLOW_URI
     if not uri:
         return
     import json
     try:
         import mlflow
     except ImportError:
-        print("note: AUTOML_MLFLOW_URI is set but mlflow is not installed (uv sync --extra tracking)")
+        print("note: mlflow_uri is set but mlflow is not installed (uv sync --extra tracking)")
         return
     try:
         mlflow.set_tracking_uri(uri)

@@ -1152,8 +1152,8 @@ Note: plain `predict_model` uses the 50% cut-off. To use the saved one (and the 
 | `WARNING: 'x' alone predicts <target> with AUC 0.99` | Probably a leak: check the column is known *before* the outcome. If not, add it to `drop_columns` (or `leakage_check: drop`). If it's honest, raise `leakage_threshold`. |
 | `predict.py`: `missing column(s) the model was trained on` | The new file must have every training column (the error lists them). The target column is not needed. |
 | `data.split is 'group', so data.group_column is required` | Set `group_column` (or `time_column` for `split: time`). |
-| UI asks for an "access token" | The server was started with `AUTOML_API_TOKEN`; ask whoever runs it. |
-| Upload fails with "larger than the … MB limit" | Start the server with a bigger `AUTOML_MAX_UPLOAD_MB`. |
+| UI asks for an "access token" | Login is switched on (`api_token` or user accounts in `configuration.json`); ask whoever runs the server for your token. |
+| Upload fails with "larger than the … MB limit" | Raise `max_upload_mb` in `configuration.json` and restart the server. |
 
 ---
 
@@ -1216,12 +1216,12 @@ uv run uvicorn app.main:app --port 8000
 
 Leave the terminal open while you use it. `Ctrl+C` stops the server.
 
-Options (environment variables):
+Options (`configuration.json`, see 14.8 for every key):
 
-| Variable | Default | Meaning |
+| Key | Default | Meaning |
 |---|---|---|
-| `AUTOML_STORAGE` | `./storage` | Where uploads and runs are saved |
-| `AUTOML_MAX_JOBS` | `1` | How many trainings run at the same time. Others wait in a queue. Training uses all CPU cores, so 1 is usually best. |
+| `storage_dir` (configuration.json) | `storage` | Where uploads and runs are saved |
+| `max_jobs` (configuration.json) | `1` | How many trainings run at the same time. Others wait in a queue. Training uses all CPU cores, so 1 is usually best. |
 
 To let others on your network use it: `uv run uvicorn app.main:app --host 0.0.0.0 --port 8000`. There is **no login**, so don't expose it to the internet.
 
@@ -1265,7 +1265,7 @@ All endpoints are under `/api`. Full schemas and a "Try it out" button are at `/
 
 | Method | Endpoint | What it does |
 |---|---|---|
-| `POST` | `/api/datasets` | Upload a CSV (form field `file`, max `AUTOML_MAX_UPLOAD_MB`). Returns `dataset_id`, `path`, rows, column profile, `suggested_target`, preview. |
+| `POST` | `/api/datasets` | Upload a CSV (form field `file`, max `max_upload_mb`). Returns `dataset_id`, `path`, rows, column profile, `suggested_target`, preview. |
 | `GET` | `/api/datasets/{dataset_id}/checks?target=&task=` | Leakage check before training (each column's stand-alone score, the `suspicious` list) and the data report (`quality`: duplicates, constant / mostly empty columns, outliers, correlated pairs, target balance, plain-English `notes`) |
 | `GET` | `/api/datasets` | List uploaded datasets |
 | `GET` | `/api/datasets/{dataset_id}` | Column profile + preview |
@@ -1438,21 +1438,31 @@ Every run has its own folder, so runs never overwrite each other or your DVC wor
 
 ### 14.8 Server settings, users and security
 
-Set these environment variables before starting the server (all optional):
+All server settings live in **one file**, `configuration.json` in the project folder (copy `configuration.example.json`; or point `AUTOML_CONFIG` at another file). Every key is optional. An environment variable `AUTOML_<KEY>` (e.g. `AUTOML_MAX_JOBS=2`) overrides the file, which is handy for Docker. Relative paths in the file are relative to the file's folder. A wrong key or value stops the server with a message saying which one. The ML settings stay in `params.yaml`.
 
-| Variable | Default | What it does |
+| Key (env variable) | Default | What it does |
 |---|---|---|
-| `AUTOML_API_TOKEN` | not set (open) | One shared token; counts as an admin. Prefer user accounts (below). Sent as header `X-API-Key: <token>` or cookie `automl_token`; the UI asks once and saves the cookie (`Secure` over HTTPS). |
-| `AUTOML_USERS_FILE` | `storage/users.json` | User accounts (see below). As soon as one user exists, every `/api` call needs a token. |
-| `AUTOML_MLFLOW_URI` | not set | Log every run to MLflow, e.g. `sqlite:///mlflow.db` or `http://mlflow:5000` (needs `uv sync --extra tracking`) |
-| `AUTOML_CORS_ORIGINS` | not set (none) | Comma-separated list of other websites allowed to call the API from a browser. The built-in UI doesn't need it. |
-| `AUTOML_MAX_UPLOAD_MB` | 200 | Largest CSV accepted (uploads and prediction files). Uploads are streamed to disk, not held in memory. |
-| `AUTOML_KEEP_DAYS` | not set (keep all) | At startup, delete finished runs and unused datasets older than this. |
-| `AUTOML_MAX_JOBS` | 1 | Trainings that may run at the same time |
-| `AUTOML_STORAGE` | `./storage` | Where datasets and runs are kept |
+| `host` (`AUTOML_HOST`) | `127.0.0.1` | Where the server listens. `127.0.0.1` = only this computer. |
+| `port` (`AUTOML_PORT`) | `8000` | Port of the main server and UI |
+| `model_server_port` (`AUTOML_MODEL_SERVER_PORT`) | `8001` | Port of the prediction-only server |
+| `workers` (`AUTOML_WORKERS`) | `1` | Server processes (several share one job queue) |
+| `insecure_network` (`AUTOML_INSECURE_NETWORK`) | `false` | Allow a network address **without login** (see "Network safety" below) |
+| `storage_dir` (`AUTOML_STORAGE`) | `storage` | Uploads, runs, job database, users file |
+| `data_dirs` (`AUTOML_DATA_DIRS`, comma-separated) | `["data"]` | Folders that settings may read data files from, besides uploads |
+| `allow_any_path_for_admins` (`AUTOML_ALLOW_ANY_PATH_FOR_ADMINS`) | `false` | Let admins read data files outside `data_dirs` |
+| `users_file` (`AUTOML_USERS_FILE`) | `<storage_dir>/users.json` | User accounts (see below). As soon as one user exists, every `/api` call needs a token. |
+| `api_token` (`AUTOML_API_TOKEN`) | not set (open) | One shared token; counts as an admin. Prefer user accounts (below). |
+| `cors_origins` (`AUTOML_CORS_ORIGINS`, comma-separated) | `[]` | Other websites allowed to call the API from a browser. The built-in UI doesn't need it. |
+| `max_upload_mb` (`AUTOML_MAX_UPLOAD_MB`) | `200` | Largest CSV accepted (uploads and prediction files). Uploads are streamed to disk. |
+| `max_jobs` (`AUTOML_MAX_JOBS`) | `1` | Trainings that may run at the same time |
+| `keep_days` (`AUTOML_KEEP_DAYS`) | not set (keep all) | At startup, delete finished runs and unused datasets older than this |
+| `model_cache_size` (`AUTOML_MODEL_CACHE_SIZE`) | `5` | Loaded models kept in memory per server process |
+| `model_cache_dir` (`AUTOML_MODEL_CACHE_DIR`) | Hugging Face's own | Where forecast model weights are downloaded |
+| `mlflow_uri` (`AUTOML_MLFLOW_URI`) | not set | Log every run to MLflow, e.g. `sqlite:///mlflow.db` (needs `uv sync --extra tracking`) |
+| `params_file` (`AUTOML_PARAMS_FILE`) | `params.yaml` | The default ML settings the UI and API start from |
 
 ```bash
-AUTOML_API_TOKEN=change-me AUTOML_KEEP_DAYS=30 uv run uvicorn app.main:app --host 0.0.0.0 --port 8000
+cp configuration.example.json configuration.json     # then edit it
 curl -H "X-API-Key: change-me" http://server:8000/api/jobs
 python scripts/cleanup_storage.py --days 30 --dry-run    # cleanup by hand
 ```

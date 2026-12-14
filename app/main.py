@@ -9,16 +9,8 @@ Every training job runs the SAME scripts as `dvc repro` (src/ingest.py, src/trai
 src/evaluate.py) in its own folder storage/runs/<job_id>/, so jobs never overwrite each other
 or your DVC workspace.
 
-Settings (environment variables, all optional):
-  AUTOML_API_TOKEN      if set, every /api call needs this token (header X-API-Key, or the
-                        automl_token cookie the UI sets after asking for it once)
-  AUTOML_CORS_ORIGINS   comma-separated origins allowed to call the API from other sites
-                        (default: none - the built-in UI is same-origin and doesn't need it)
-  AUTOML_MAX_UPLOAD_MB  biggest CSV upload / prediction file accepted (default 200)
-  AUTOML_KEEP_DAYS      delete finished runs and unused datasets older than this at startup
-                        (default: keep forever). Same as scripts/cleanup_storage.py.
-  AUTOML_MAX_JOBS       trainings that may run at the same time (default 1)
-  AUTOML_STORAGE        where datasets and runs are kept (default ./storage)
+Settings: configuration.json (or the file named by AUTOML_CONFIG), then AUTOML_<KEY> environment
+variables. Every key is listed in configuration.example.json and src/settings.py.
 """
 import copy
 import hmac
@@ -58,18 +50,29 @@ sys.path.insert(0, str(CODE_ROOT / "src"))
 from checks import data_quality, leakage_report  # noqa: E402
 from storage_cleanup import cleanup  # noqa: E402
 from utils import LOWER_IS_BETTER, config_errors  # noqa: E402
+import settings  # noqa: E402
 
-STORAGE = Path(os.environ.get("AUTOML_STORAGE", CODE_ROOT / "storage")).resolve()
+try:
+    CONFIG = settings.load()
+except settings.SettingsError as e:   # stop with the plain message, not a traceback
+    raise SystemExit(f"Settings problem: {e}")
+STORAGE = CONFIG["storage_dir"]
 # PyCaret writes logs.log into the current folder when a model is loaded in this process: keep it in storage/
 os.environ.setdefault("PYCARET_CUSTOM_LOGGING_PATH", str(STORAGE / "pycaret.log"))
 DATASETS, RUNS = STORAGE / "datasets", STORAGE / "runs"
 DATASETS.mkdir(parents=True, exist_ok=True)
 RUNS.mkdir(parents=True, exist_ok=True)
-MAX_PARALLEL_JOBS = int(os.environ.get("AUTOML_MAX_JOBS", "1"))
-MAX_UPLOAD_MB = float(os.environ.get("AUTOML_MAX_UPLOAD_MB", "200"))
-API_TOKEN = os.environ.get("AUTOML_API_TOKEN") or None
-CORS_ORIGINS = [o.strip() for o in os.environ.get("AUTOML_CORS_ORIGINS", "").split(",") if o.strip()]
-KEEP_DAYS = os.environ.get("AUTOML_KEEP_DAYS")
+MAX_PARALLEL_JOBS = CONFIG["max_jobs"]
+MAX_UPLOAD_MB = float(CONFIG["max_upload_mb"])
+API_TOKEN = CONFIG["api_token"] or None
+CORS_ORIGINS = CONFIG["cors_origins"]
+KEEP_DAYS = CONFIG["keep_days"]
+PARAMS_FILE = CONFIG["params_file"]
+# stage processes inherit these, so CLI-only settings (MLflow, model downloads) follow the configuration too
+if CONFIG["mlflow_uri"]:
+    os.environ.setdefault("AUTOML_MLFLOW_URI", CONFIG["mlflow_uri"])
+if CONFIG["model_cache_dir"]:
+    os.environ.setdefault("HF_HOME", str(CONFIG["model_cache_dir"]))
 STAGES = ["ingest", "train", "evaluate"]
 
 app = FastAPI(
@@ -82,7 +85,7 @@ if CORS_ORIGINS:
     app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
 
 
-USERS = Users(Path(os.environ.get("AUTOML_USERS_FILE", STORAGE / "users.json")), API_TOKEN)
+USERS = Users(CONFIG["users_file"], API_TOKEN)
 OPEN_PATHS = ("/api/health", "/api/auth")
 # viewers are read-only, but may predict (it changes nothing)
 VIEWER_POST_OK = re.compile(r"^/api/(jobs/[^/]+/predict(-rows)?|models/[^/]+/predict-rows)$")
@@ -350,7 +353,7 @@ def delete_dataset(dataset_id: str):
 # Params
 # =====================================================================
 def default_params() -> dict:
-    return yaml.safe_load((CODE_ROOT / "params.yaml").read_text())
+    return yaml.safe_load(PARAMS_FILE.read_text())
 
 
 def deep_merge(base: dict, override: dict) -> dict:
@@ -1031,7 +1034,7 @@ class RowsRequest(BaseModel):
         {"Pclass": 3, "Sex": "male", "Age": 22, "SibSp": 1, "Parch": 0, "Fare": 7.25, "Embarked": "S"}]}]}}
 
 
-MODELS = ModelCache(RUNS)
+MODELS = ModelCache(RUNS, size=CONFIG["model_cache_size"])
 REGISTRY = Registry(STORAGE / "automl.db", RUNS)
 
 

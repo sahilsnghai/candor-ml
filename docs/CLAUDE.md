@@ -59,7 +59,7 @@ python scripts/users.py add NAME --role editor                 # accounts (admin
 - `ingest.py` keeps `sensitive_columns` aside before `drop_columns`, so fairness works for columns that aren't model inputs. `test_groups.csv` must stay in the same row order as `test.csv`.
 - `train.py` tunes with `choose_better=False` and compares against the leaderboard score itself (PyCaret's own choose_better re-fits the original and shows the tuned scores).
 - `app/` code is loaded once when the server starts (no `--reload` by default): tell users to restart after app changes. Restarting during a run is safe (the running stage is adopted, see below). `src/` stage scripts run fresh per job and need no restart.
-- `app/main.py` reads its `AUTOML_*` env vars at import. Tests reload the module (see `tests/test_api.py::make_client`).
+- Runtime settings come from `src/settings.py` (`configuration.json`, then `AUTOML_*` env vars); never read `os.environ` for a setting directly. `app/main.py` loads them at import. Tests reload the module (see `tests/test_api.py::make_client`).
 - Job state lives in `storage/automl.db` (`app/jobstore.py`); `job.json` is only a mirror. Update jobs through `jobs.update`, never by writing `job.json`.
 - PyCaret writes `logs.log` into the current folder when imported in-process: keep `PYCARET_CUSTOM_LOGGING_PATH` set (server: storage/, tests: /dev/null).
 - Stage processes are NOT piped to the server: they append to `log.txt` and write `.exit_<stage>`; `JobManager._watch` tails the file. Keep it that way, or server restarts / `--reload` kill running trainings again.

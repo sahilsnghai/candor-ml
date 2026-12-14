@@ -5,20 +5,20 @@ Manage who can use the server (roles: admin, editor, viewer). The token is shown
     python scripts/users.py list
     python scripts/users.py remove asha
 
-Uses storage/users.json, or AUTOML_USERS_FILE / AUTOML_STORAGE like the server.
+Uses the users file from configuration.json (default storage/users.json), like the server.
 As soon as one user exists, the server asks everyone for a token.
 """
 import argparse
-import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
 from app.users import ROLES, Users  # noqa: E402
+import settings  # noqa: E402
 
-storage = Path(os.environ.get("AUTOML_STORAGE", ROOT / "storage"))
-users = Users(Path(os.environ.get("AUTOML_USERS_FILE", storage / "users.json")))
+users = Users(settings.load()["users_file"])
 
 ap = argparse.ArgumentParser(description="Manage server users")
 sub = ap.add_subparsers(dest="cmd", required=True)
@@ -37,6 +37,6 @@ elif args.cmd == "list":
     for u in users.load():
         print(f"{u['name']:20s} {u['role']}")
     if not users.load():
-        print("no users (the server is open to anyone who can reach it, unless AUTOML_API_TOKEN is set)")
+        print("no users (the server is open to anyone who can reach it, unless api_token is set)")
 else:
     print("removed" if users.remove(args.name) else f"no user '{args.name}'")

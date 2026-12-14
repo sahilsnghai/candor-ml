@@ -29,3 +29,6 @@ predictions.csv
 /dvc.lock
 .dvc/cache/
 .dvc/tmp/
+
+# Server settings (can hold a token): copy configuration.example.json
+configuration.json

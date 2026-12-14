@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 
 ## [Unreleased]
 
+### Review 2026-12-14 fixes (see docs/ISSUES.md)
+- **CFG-1:** every runtime setting (storage folder, data folders, host, port, upload limit, parallel jobs, users file, CORS, cleanup, model cache, MLflow, default params file) now comes from one file, `configuration.json` (example: `configuration.example.json`; another file via `AUTOML_CONFIG`). `AUTOML_<KEY>` environment variables still override it. Wrong keys or values stop the server with a plain message. Read by the server, the model server, the scripts and MLflow logging (`src/settings.py`).
+
 ### Added
 - **Join other files** (`data.joins`, `checks.apply_joins`):
   - Bring in columns from other CSVs by matching on shared columns: `where` filter, `duplicates` rule (`error` by default, or first / last / sum / mean / count), 1/0 `indicator`, `fill` (ffill / zero), `prefix`, name-clash protection. The row count is unchanged.

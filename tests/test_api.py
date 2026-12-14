@@ -15,9 +15,10 @@ from conftest import churn_like
 @pytest.fixture
 def make_client(tmp_path, monkeypatch):
     def make(**env):
-        monkeypatch.setenv("AUTOML_STORAGE", str(tmp_path / "storage"))
-        for k in ("AUTOML_API_TOKEN", "AUTOML_MAX_UPLOAD_MB", "AUTOML_CORS_ORIGINS", "AUTOML_KEEP_DAYS"):
+        for k in [k for k in os.environ if k.startswith("AUTOML_")]:
             monkeypatch.delenv(k, raising=False)
+        monkeypatch.setenv("AUTOML_CONFIG", str(tmp_path / "no-configuration.json"))   # ignore a local file
+        monkeypatch.setenv("AUTOML_STORAGE", str(tmp_path / "storage"))
         for k, v in env.items():
             monkeypatch.setenv(k, v)
         import app.main

@@ -11,6 +11,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 os.environ.setdefault("PYCARET_CUSTOM_LOGGING_PATH", os.devnull)   # no logs.log in the repo
+# tests never read a developer's own configuration.json (CFG-1)
+os.environ["AUTOML_CONFIG"] = str(ROOT / "tests" / "no-configuration.json")
 
 
 def churn_like(n=600, seed=0, leak=False) -> pd.DataFrame:

@@ -67,7 +67,8 @@ The API runs **the same three scripts**, each job in its own folder `storage/run
 ### Root
 | File | Purpose |
 |---|---|
-| `params.yaml` | The only file a CLI user edits. Sections: `base`, `data` (incl. `joins`), `preprocess`, `compare`, `tune`, `ensemble`, `threshold`, `forecast`, `reports` |
+| `configuration.json` | Runtime settings of the server / scripts (copy of `configuration.example.json`, git-ignored): storage and data folders, host, port, limits, users file. Read by `src/settings.py` |
+| `params.yaml` | The only ML-settings file a CLI user edits. Sections: `base`, `data` (incl. `joins`), `preprocess`, `compare`, `tune`, `ensemble`, `threshold`, `forecast`, `reports` |
 | `dvc.yaml` | Stage definitions: deps, params, outs (train outputs the whole `models/` folder; list joined files under ingest `deps` yourself) |
 | `pyproject.toml` / `uv.lock` | Python 3.11, pinned PyCaret stack. Extras: `timeseries` (AutoGluon 1.6, TimesFM 3, PyTorch), `shap` (0.44), `tracking` (mlflow-skinny), `extra-models` (xgboost, catboost). Dev group: pytest, httpx, playwright. Pytest config (markers `slow`, `bench`, `ui`; `pythonpath = [".", "src"]`) |
 | `requirements.txt` | Runtime deps for plain pip (base only) |
@@ -78,6 +79,7 @@ The API runs **the same three scripts**, each job in its own folder `storage/run
 ### `src/`: pipeline (no web code)
 | File | Purpose | Key functions |
 |---|---|---|
+| `settings.py` | Runtime settings: defaults < `configuration.json` (or `AUTOML_CONFIG`) < `AUTOML_<KEY>` env vars; validates keys and types | `load`, `DEFAULTS`, `SettingsError` |
 | `utils.py` | Paths, params loading + validation, progress lines, shared prediction, run record | `ROOT`, `load_params`, `config_errors`, `progress`, `pycaret_module`, `load_schema`, `predict_frame`, `rejoin`, `resolved_joins`, `explain_frame`, `write_manifest`, `log_to_mlflow` |
 | `checks.py` | Safety checks and data helpers, **no PyCaret import** (fast, unit-tested) | `parse_time`, `split_data`, `sample_rows`, `find_free_text`, `leakage_report`, `best_threshold`, `threshold_gain_share`, `resolve_threshold_metric`, `feature_schema`, `check_columns`, `drift_report`, `bootstrap_ci`, `data_quality`, `group_report`, `apply_joins`, `join_errors`, `normalize_joins` |
 | `ingest.py` | Stage 1 | manifest, joins, cleaning, sample, free text, split, leakage check → `checks.json` |

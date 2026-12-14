@@ -5,8 +5,8 @@ Separate prediction server for models in use (ISSUES E-8): no training, no UI, j
 
 Each worker process loads the models it needs once (up to 5) with one lock per model, so 4 workers
 answer up to 4 requests at the same time. It reads the same storage folder as the main server
-(AUTOML_STORAGE) and logs every prediction there, so feedback and monitoring on the main server
-see them. Same tokens as the main server (users.json / AUTOML_API_TOKEN); viewers may predict.
+(storage_dir in configuration.json) and logs every prediction there, so feedback and monitoring on the main server
+see them. Same tokens as the main server (users file / api_token); viewers may predict.
 
     POST /predict/{name}   {"rows": [{...}], "explain": false}   -> predictions + prediction_id per row
     GET  /health
@@ -24,15 +24,20 @@ sys.path.insert(0, str(CODE_ROOT / "src"))
 from app.jobstore import JobStore  # noqa: E402
 from app.serving import ModelCache, Registry, drift_flag, rows_response  # noqa: E402
 from app.users import Users  # noqa: E402
+import settings  # noqa: E402
 
-STORAGE = Path(os.environ.get("AUTOML_STORAGE", CODE_ROOT / "storage")).resolve()
+try:
+    CONFIG = settings.load()
+except settings.SettingsError as e:
+    raise SystemExit(f"Settings problem: {e}")
+STORAGE = CONFIG["storage_dir"]
 # PyCaret writes logs.log into the current folder when a model is loaded in this process: keep it in storage/
 os.environ.setdefault("PYCARET_CUSTOM_LOGGING_PATH", str(STORAGE / "pycaret.log"))
 RUNS = STORAGE / "runs"
-USERS = Users(Path(os.environ.get("AUTOML_USERS_FILE", STORAGE / "users.json")), os.environ.get("AUTOML_API_TOKEN"))
+USERS = Users(CONFIG["users_file"], CONFIG["api_token"])
 REGISTRY = Registry(STORAGE / "automl.db", RUNS)
 JOBS = JobStore(STORAGE / "automl.db", RUNS)
-MODELS = ModelCache(RUNS)
+MODELS = ModelCache(RUNS, size=CONFIG["model_cache_size"])
 
 app = FastAPI(title="Auto ML model server", description="Predictions for models in use (see GET /api/registry "
                                                         "on the main server).", version="1.0.0")
