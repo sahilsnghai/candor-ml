@@ -829,7 +829,8 @@ def cv_score(summary: dict, metric: str):
 # Every summary key computed from the test rows. New runs also list theirs in summary["exam_keys"] (written by
 # evaluate), so a key added later is hidden even if this list is forgotten; the list covers older runs.
 TEST_ONLY_SUMMARY_KEYS = ("test_ci", "test_scores_at_50pct", "fairness", "test_drift", "test_class_counts",
-                          "positive_rate", "majority_baseline_accuracy", "baseline_mae", "exam_warnings")
+                          "positive_rate", "majority_baseline_accuracy", "baseline_mae", "exam_warnings",
+                          "exam_small")
 
 
 def hide_exam(summary: Optional[dict]) -> Optional[dict]:

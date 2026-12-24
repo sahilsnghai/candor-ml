@@ -482,7 +482,7 @@ Imagine 100 payments: 10 are fraud. The model flags 12; 8 of them are really fra
 
 ### 7.5 The confidence range
 
-Under each exam score you see "likely 0.58 – 0.66". With a different exam, the score would likely land in this range. If two runs have overlapping ranges, they may not really be different. Small exams give wide ranges. The range is worked out by re-scoring the exam many times on random re-samples. With a group split it re-samples whole groups (all rows of one customer together), and for forecasts whole series (or blocks of days for a single series), because rows that belong together tend to be right or wrong together; treating them as separate would make the range look too narrow. Hover over the range to see which was used.
+Under each exam score you see "likely 0.58 – 0.66". With a different exam, the score would likely land in this range. If two runs have overlapping ranges, they may not really be different. Small exams give wide ranges. Below 30 exam rows, or fewer than 10 rows of the rarer answer, the results say **"too small to trust"**: such a score can be far off by pure luck (2 exam rows can give AUC 1.0 and F1 0.0 at the same time). The range is worked out by re-scoring the exam many times on random re-samples. With a group split it re-samples whole groups (all rows of one customer together), and for forecasts whole series (or blocks of days for a single series), because rows that belong together tend to be right or wrong together; treating them as separate would make the range look too narrow. Hover over the range to see which was used.
 
 ---
 
@@ -834,6 +834,7 @@ compare: {models: [ridge, rf, lightgbm], sort_metric: RMSLE}
 | "Most alarms are false" | Low precision | Use F1 or "Avoid false alarms"; turn off class balancing |
 | CV score much higher than exam score | Overfitting, a leak, or the wrong split | Check leaks; use group/time split; simpler models |
 | Very wide confidence ranges | The exam is small | More data, or accept the uncertainty |
+| "The exam has only N rows, too small to trust" | Too few exam rows, or too few of the rarer answer | More data, or a larger exam share (`test_size`) |
 | "could not work out how often the date repeats" | Irregular dates | Set "How often is there a value?" (e.g. Every day) |
 | "forecasting needs the optional time-series libraries" | The extra is not installed | `uv sync --extra timeseries` |
 | "missing column(s) the model was trained on" when predicting | The new file lacks a column | Add the column (same name) |

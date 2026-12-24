@@ -204,3 +204,15 @@ def test_group_bootstrap_is_wider():
     lo_r, hi_r = bootstrap_ci(acc, y, pred)
     lo_g, hi_g = bootstrap_ci(acc, y, pred, groups=groups)
     assert (hi_g - lo_g) > 3 * (hi_r - lo_r)
+
+
+# ---------------------------------------------------------------- EXAM-3: tiny exams
+def test_small_exam_warning():
+    from checks import small_exam_warnings
+    w = small_exam_warnings(2, {"no": 1, "yes": 1})
+    assert len(w) == 1 and "2 rows" in w[0] and "too small to trust" in w[0]
+    w = small_exam_warnings(500, {"no": 494, "yes": 6})
+    assert len(w) == 1 and "6" in w[0] and "'yes'" in w[0]
+    assert small_exam_warnings(500, {"no": 300, "yes": 200}) == []
+    assert small_exam_warnings(40) == []                                       # regression / forecast: rows only
+    assert small_exam_warnings(12)

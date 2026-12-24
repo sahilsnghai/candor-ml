@@ -230,7 +230,7 @@ async function renderResults(job) {
     <div class="score ${k === mainKey ? "main" : ""}">
       <div class="label">${esc(k === "f1" && !binary ? "f1 (weighted)" : k === "f1_macro" ? "macro f1" : k)}${k === mainKey ? " · chosen score" : ""}</div>
       <div class="value">${k === "mape" ? pct(v, 1) : fmt(v)}</div>
-      ${ci[k] ? `<div class="small muted" title="95% confidence range: the exam re-scored many times on random re-samples of ${esc(sm.test_ci_method || "single rows")}">likely ${fmt(ci[k][0])} – ${fmt(ci[k][1])}</div>` : ""}
+      ${ci[k] ? `<div class="small muted" title="95% confidence range: the exam re-scored many times on random re-samples of ${esc(sm.test_ci_method || "single rows")}">likely ${fmt(ci[k][0])} – ${fmt(ci[k][1])}${sm.exam_small ? " · <b>exam too small to trust</b>" : ""}</div>` : ""}
       <div class="explain">${esc(scoreExplain(task, k, v, posLabel))}</div>
     </div>`).join("");
 

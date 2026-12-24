@@ -552,7 +552,10 @@ def evaluate(p: dict):
     summary["test_ci"] = {
         "mae": bootstrap_ci(lambda x, y: float(np.mean(np.abs(x - y))), yt, yp, groups=boot),
         "rmse": bootstrap_ci(lambda x, y: float(np.sqrt(np.mean((x - y) ** 2))), yt, yp, groups=boot)}
-    summary["exam_keys"] = ["baseline_mae", "test_ci"]   # computed from the exam rows (EXAM-1)
+    from checks import small_exam_warnings
+    small = small_exam_warnings(int(ok.sum()))
+    summary.update(exam_warnings=small, exam_small=bool(small))   # EXAM-3
+    summary["exam_keys"] = ["baseline_mae", "test_ci", "exam_warnings", "exam_small"]   # from the exam rows (EXAM-1)
     json.dump(summary, open(sp, "w"), indent=2, default=str)
     exam_print("TEST SCORES:", sc)
     from utils import log_to_mlflow

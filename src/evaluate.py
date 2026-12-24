@@ -12,7 +12,8 @@ import numpy as np
 import pandas as pd
 from sklearn import metrics
 
-from checks import bootstrap_ci, classification_scores, drift_report, exam_skill_warnings, group_report
+from checks import (bootstrap_ci, classification_scores, drift_report, exam_skill_warnings, group_report,
+                    small_exam_warnings)
 from utils import (ROOT, exam_print, load_params, load_schema, log_to_mlflow, predict_frame, pycaret_module, progress,
                    start_exam_log)
 
@@ -96,7 +97,7 @@ summary["test_rows"] = int(len(test))   # the size of the exam, not a score: sta
 # every key computed from the test rows: listed in the summary so the API hides them while the exam is locked
 # (EXAM-1). Add new test-derived keys here.
 EXAM_KEYS = ["test_drift", "test_ci", "test_scores_at_50pct", "fairness", "test_class_counts", "positive_rate",
-             "majority_baseline_accuracy", "exam_warnings"]
+             "majority_baseline_accuracy", "exam_warnings", "exam_small"]
 # does the exam data look like the training data? (matters most for the time split: the newest rows)
 summary["test_drift"] = drift_report(X, schema["features"]) if schema else []
 progress(98, "Working out how sure we can be of the scores")
@@ -138,6 +139,10 @@ if task == "classification":
         summary["positive_rate"] = round(float((y_true == pos).mean()), 4)
     # accuracy of a "model" that always predicts the most common answer
     summary["majority_baseline_accuracy"] = round(float(counts.max() / len(y_true)), 4)
+# EXAM-3: too few exam rows (or rows of the rarer answer) to trust the scores
+small = small_exam_warnings(len(test), summary.get("test_class_counts"))
+summary["exam_warnings"] = small + summary["exam_warnings"]
+summary["exam_small"] = bool(small)
 summary["exam_keys"] = [k for k in EXAM_KEYS if k in summary]
 json.dump(summary, open(summary_path, "w"), indent=2)
 exam_print("TEST SCORES:", scores)

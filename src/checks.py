@@ -577,6 +577,24 @@ def exam_skill_warnings(auc_ci=None, share_flagged: float = None, actual_rate: f
     return out
 
 
+MIN_EXAM_ROWS, MIN_EXAM_CASES = 30, 10
+
+
+def small_exam_warnings(n_rows: int, class_counts: dict = None) -> list:
+    """EXAM-3: an exam this small can't be trusted (2 rows gave AUC 1.0 / F1 0.0 in the review, with no warning)."""
+    out = []
+    if n_rows < MIN_EXAM_ROWS:
+        out.append(f"The exam has only {n_rows} rows, too small to trust: its scores (and their likely ranges) could "
+                   f"be far off by luck. Use more data or a larger test_size (aim for at least {MIN_EXAM_ROWS} rows).")
+    elif class_counts and len(class_counts) >= 2:
+        rare, count = min(class_counts.items(), key=lambda kv: kv[1])
+        if count < MIN_EXAM_CASES:
+            out.append(f"The exam has only {count} '{rare}' rows, too small to trust the scores for '{rare}' "
+                       f"(recall, precision, F1 could be far off by luck). Aim for at least {MIN_EXAM_CASES}: "
+                       "more data or a larger test_size.")
+    return out
+
+
 # =====================================================================
 # Column schema (checked at predict time)
 # =====================================================================

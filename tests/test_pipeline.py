@@ -227,3 +227,15 @@ def test_multiclass_macro_f1_run(tmp_path):
     assert "Macro F1" in board.columns and out["summary"]["n_classes"] == 3
     assert "Macro F1" in out["summary"]["stages"]["compare"]
     assert 0 < out["metrics"]["f1_macro"] <= out["metrics"]["f1"] + 0.2 and "f1_macro" in out["summary"]["test_ci"]
+
+
+def test_tiny_exam_is_flagged(tmp_path):
+    """EXAM-3: the review's case, 40 rows with test_size 0.05 = 2 exam rows, gave AUC 1.0 / F1 0.0 silently."""
+    df = churn_like(40, seed=4)
+    df.to_csv(tmp_path / "tiny.csv", index=False)
+    out = run_pipeline(tmp_path / "run", tmp_path / "tiny.csv", {
+        "data": {"target": "churn", "drop_columns": ["customer_id"], "test_size": 0.05},
+        "compare": {"models": ["lr"], "fold": 2}, "tune": {"enabled": False}, "reports": {"plots": []}})
+    s = out["summary"]
+    assert s["exam_small"] and any("too small to trust" in w for w in s["exam_warnings"])
+    assert {"exam_small", "exam_warnings"} <= set(s["exam_keys"])

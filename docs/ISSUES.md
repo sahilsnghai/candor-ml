@@ -65,12 +65,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** each decision is made from training rows only; changing only exam rows does not change it.
 **Test:** `tests/test_ui.py::test_leak_button_lets_the_training_rows_decide` (a), `tests/test_test_rows.py::test_free_text_decided_on_train_rows`, `::test_free_text_still_found_and_dropped_from_both_parts` (b), `tests/test_joins.py::test_join_fill_never_uses_table_rows` (c), `tests/test_forecast.py::test_covariate_gaps_never_filled_from_the_future` (d)
 
-### EXAM-3 · Low · Open
+### EXAM-3 · Low · Fixed
 **Problem:** [#19] No warning for tiny exams: 2 test rows gave AUC 1.0 / F1 0.0 with no warning.
 **Proof:** Review: 40 rows, `test_size: 0.05`.
 **Fix plan:** Evaluate adds a warning (shown with the results) below 30 exam rows or fewer than 10 rows of the rarer class; the confidence-range text says the exam is too small to trust.
 **Done when:** the results show the warning in those cases and not otherwise.
-**Test:** `tests/test_checks_review.py::test_small_exam_warning`
+**Test:** `tests/test_checks_review.py::test_small_exam_warning`, `tests/test_pipeline.py::test_tiny_exam_is_flagged` (slow)
 
 ### Data correctness
 
