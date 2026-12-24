@@ -280,7 +280,8 @@ function leakCallout() {
   if (!r) return "";
   const ignored = new Set(S.form["data.drop_columns"] || []);
   const sus = r.columns.filter((c) => c.suspicious && !ignored.has(c.column));
-  if (!sus.length) return `<div class="callout good small">✔ No single column gives away the answer (best one alone: ${r.columns[0] ? `${esc(r.columns[0].column)}, ${r.columns[0].metric} ${fmt(r.columns[0].score)}` : "–"}).</div>`;
+  const limits = `<div class="small muted" style="margin-top:4px">${esc(S.options.result_help.leak_limits)} <a href="#/help/510-data-report-and-leak-warning">Learn more</a></div>`;   // ML-7
+  if (!sus.length) return `<div class="callout good small">✔ No single column gives away the answer (best one alone: ${r.columns[0] ? `${esc(r.columns[0].column)}, ${r.columns[0].metric} ${fmt(r.columns[0].score)}` : "–"}).${limits}</div>`;
   const dropping = S.form["data.leakage_check"] === "drop";
   // a preview on the whole file (exam rows included): the real decision is made again on the training rows only
   return `<div class="callout bad"><b>⚠ Possible leak (preview on the whole file):</b> ${sus.map((c) => `<b>${esc(c.column)}</b> (${c.metric} ${fmt(c.score)})`).join(", ")} predict${sus.length === 1 ? "s" : ""} “${esc(r.target)}” almost perfectly on ${sus.length === 1 ? "its" : "their"} own.
@@ -288,7 +289,7 @@ function leakCallout() {
     <div class="small muted" style="margin-top:4px">${esc(S.options.result_help.leakage_preview)}</div>
     <div style="margin-top:6px">${dropping ? `<span class="tag">✔ Leaking columns will be removed, checked on the training rows</span>`
       : `<button class="btn btn-sm" id="leak-ignore">Remove columns that leak (checked on the training rows)</button>`}
-      or tick ${sus.length === 1 ? "it" : "them"} under “Ignore these columns” yourself if you know ${sus.length === 1 ? "it is" : "they are"} recorded after the outcome.</div></div>`;
+      or tick ${sus.length === 1 ? "it" : "them"} under “Ignore these columns” yourself if you know ${sus.length === 1 ? "it is" : "they are"} recorded after the outcome.</div>${limits}</div>`;
 }
 
 // Data report from the same server check (UX-2)

@@ -239,7 +239,9 @@ async function renderResults(job) {
   if ((dc.suspicious_columns || []).length) {
     const dropped = (dc.dropped_columns || []).length;
     checks += `<div class="callout bad"><b>⚠ Possible leak:</b> ${dc.suspicious_columns.map((c) => { const x = (dc.leakage || []).find((l) => l.column === c); return `<b>${esc(c)}</b>${x ? ` (${x.metric} ${fmt(x.score)})` : ""}`; }).join(", ")}
-      ${dropped ? "were removed before training." : `predict${dc.suspicious_columns.length === 1 ? "s" : ""} the answer almost perfectly on ${dc.suspicious_columns.length === 1 ? "its" : "their"} own. ${esc(help.leakage)} <b>Until then, don't trust these scores.</b>`}</div>`;
+      ${dropped ? "were removed before training." : `predict${dc.suspicious_columns.length === 1 ? "s" : ""} the answer almost perfectly on ${dc.suspicious_columns.length === 1 ? "its" : "their"} own. ${esc(help.leakage)} <b>Until then, don't trust these scores.</b>`}<div class="small" style="margin-top:4px">${esc(help.leak_limits)} <a href="#/help/510-data-report-and-leak-warning">Learn more</a></div></div>`;
+  } else if (task !== "forecast" && (dc.leakage || []).length) {   // ML-7: "no flag" is not "no leak"
+    checks += `<div class="callout info small">✔ No single column gives the answer away. ${esc(help.leak_limits)} <a href="#/help/510-data-report-and-leak-warning">Learn more</a></div>`;
   }
   (dc.split_notes || []).forEach((n) => (checks += `<div class="callout info">ℹ️ ${esc(n)}</div>`));
   // ML-1: no better than guessing (training rows: shown even while the exam is hidden; exam: after unlock)
@@ -377,7 +379,8 @@ async function predict(jobId) {
     const notes = r.notes || [];
     out.innerHTML = `${notes.length ? `<div class="callout warn" style="margin-bottom:8px"><b>Please check:</b><ul>${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}
       <div class="row" style="margin-bottom:8px"><b>${r.rows} predictions</b><a class="btn btn-sm" href="${r.download_url}">⬇ Download CSV</a></div>
-      ${explain ? `<div class="small muted" style="margin-bottom:6px">${esc(S.options.result_help.reasons)}</div>` : ""}
+      ${explain ? `<div class="small muted" style="margin-bottom:6px">${esc(S.options.result_help.reasons)}
+        <b>${esc(r.reason_method === "shap" ? S.options.result_help.reasons_exact : S.options.result_help.reasons_approx)}</b></div>` : ""}
       <div class="table-wrap" style="max-height:340px"><table><thead><tr>${cols.map((c) => `<th>${c.startsWith("prediction") ? `<b>${esc(c)}</b>` : esc(c)}</th>`).join("")}</tr></thead>
       <tbody>${rows.map((row) => `<tr>${cols.map((c) => `<td>${c.startsWith("prediction") ? `<b>${esc(fmt(row[c]))}</b>` : esc(fmt(row[c]))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
       <div class="small muted" style="margin-top:6px"><b>prediction_label</b> = the answer${rows[0] && rows[0].prediction_score != null ? ", <b>prediction_score</b> = how sure the model is (0–1)" : ""}.</div>`;

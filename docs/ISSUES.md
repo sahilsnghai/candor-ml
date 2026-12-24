@@ -153,12 +153,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** matches a hand-computed example.
 **Test:** `tests/test_forecast.py::test_mase_is_per_series`
 
-### ML-7 · Low · Open
+### ML-7 · Low · Fixed
 **Problem:** [ISSUES ML-11, ML-9] The UI does not say that reasons are approximate, or that a column can leak without being flagged.
 **Proof:** Review section 6.
 **Fix plan:** Notes in the explanations panel (unless SHAP was used) and the leak-check area, with a link to the HELP lesson.
 **Done when:** both notes appear in the UI.
-**Test:** `tests/test_ui_text.py::test_limit_notes_present`
+**Test:** `tests/test_ui_text.py::test_limit_notes_present`, `::test_csv_predict_reports_the_reason_method`; the browser tests (`tests/test_ui.py`) render both areas without JS errors
 
 ### Reliability and validation
 

@@ -318,6 +318,8 @@ After you pick the target, the tool checks the whole file and lists:
 
 None of these stops you. Each line says what to check.
 
+**The leak warning has limits.** It scores one column at a time, so a column **can leak even if it is not flagged**: two columns that only give the answer away together (like `total` and `paid`, where `total - paid` is the unpaid amount you are predicting), or a column that leaks a little less than the warning level. The quick check after upload also looks at the whole file (a preview); the real check runs again on the training rows only. Always ask for each column: *would I know this value before the outcome happens?* The Bike Sharing example (12.6) shows a leak that the warning does not catch.
+
 ### 5.11 Hide the exam score (exam lock)
 
 If you try 20 versions and keep the one with the best **exam** score, you have used the exam to choose. Its score is now too optimistic. With the lock, each run shows only its training (CV) score. Compare runs by CV score. When you have chosen, press **This is my final run: show the exam score**, once.

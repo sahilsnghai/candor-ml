@@ -1162,7 +1162,9 @@ async def predict(job_id: str, file: UploadFile = File(...),
     df = pd.read_csv(out)
     # predict.py prints column notes and drift warnings as "note: ..." lines
     notes = [ln.removeprefix("note: ") for ln in res.stdout.splitlines() if ln.startswith("note: ")]
+    method = next((ln.split(": ", 1)[1] for ln in res.stdout.splitlines() if ln.startswith("reason_method: ")), None)
     return {"rows": len(df), "download_url": f"/api/jobs/{job_id}/predictions/{out.name}", "notes": notes,
+            "reason_method": method,
             "predictions": json.loads(df.head(500).to_json(orient="records"))}
 
 

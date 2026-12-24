@@ -772,6 +772,14 @@ RESULT_HELP = {
     "reasons": "Each reason shows a column's value and how much it moved this prediction compared with typical "
                "values from the training data (in percentage points of the chance, or in the target's unit). "
                "It looks at one column at a time, so it is a guide, not proof.",
+    "reasons_approx": "These reasons are approximate: each column is swapped for typical training values one at a "
+                      "time, so effects of two columns together are split or missed, and related columns can share "
+                      "credit. Install the SHAP extra (uv sync --extra shap) for exact values on tree models.",
+    "reasons_exact": "These reasons are exact SHAP values for this tree model: each column's share of the move away "
+                     "from the typical prediction. They still describe the model, not cause and effect in the world.",
+    "leak_limits": "A column can leak even if it is not flagged: the check scores one column at a time, so it misses "
+                   "answers given away by two columns together (like total and paid) and leaks just under the "
+                   "warning level. Ask for each column: would I know it before the outcome?",
     "data_report": "Things worth knowing before training. None of them stops you; each says what to check.",
     "drift": "Values far from what the model saw in training. It still predicts, but for those rows "
              "it is guessing outside its experience. Check units, typos and whether the data source changed.",
