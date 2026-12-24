@@ -71,3 +71,90 @@ def test_reproduce_gives_identical_scores_and_mlflow_logs(tmp_path, monkeypatch)
     mlflow.set_tracking_uri(f"sqlite:///{tmp_path / 'mlflow.db'}")
     runs = mlflow.search_runs(experiment_names=["automl-churn"])
     assert len(runs) == 2 and "metrics.test_f1" in runs.columns
+
+
+def test_cold_cache_parallel_requests(tmp_path):
+    """REL-1, the review's setup: the real model server with 4 worker processes, 200 requests at once right after
+    start, three cold starts. Before the fix about 1 in 3 cold starts answered some requests with a 500."""
+    import os
+    import socket
+    import subprocess
+    import sys
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    import httpx
+    from app.jobstore import JobStore
+    from app.serving import Registry
+    from conftest import ROOT
+    storage = tmp_path / "storage"
+    run = storage / "runs/job_cold"
+    churn_like(600, seed=5).to_csv(tmp_path / "c.csv", index=False)
+    run_pipeline(run, tmp_path / "c.csv", {"data": {"target": "churn", "drop_columns": ["customer_id"]},
+                                           "compare": {"models": ["lr"], "fold": 2}, "tune": {"enabled": False},
+                                           "reports": {"plots": []}})
+    JobStore(storage / "automl.db", storage / "runs").put({"job_id": "job_cold", "status": "completed",
+                                                           "task": "classification", "target": "churn",
+                                                           "sort_metric": "F1", "created_at": "x", "owner": None})
+    Registry(storage / "automl.db", storage / "runs").promote("churn", "job_cold", "local")
+    rows = churn_like(50, seed=9).drop(columns=["churn", "customer_id"]).to_dict(orient="records")
+    env = {**os.environ, "AUTOML_STORAGE": str(storage), "AUTOML_CONFIG": str(tmp_path / "none.json"),
+           "PYTHONWARNINGS": "ignore"}
+    for attempt in range(3):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.model_server:app", "--port", str(port),
+                                 "--workers", "4"], cwd=ROOT, env=env, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(120):
+                try:
+                    if httpx.get(f"http://127.0.0.1:{port}/health", timeout=1).status_code == 200:
+                        break
+                except httpx.HTTPError:
+                    time.sleep(0.5)
+            time.sleep(2)   # all four workers up, none has loaded the model yet
+            post = lambda i: httpx.post(f"http://127.0.0.1:{port}/predict/churn",   # noqa: E731
+                                        json={"rows": rows[i % 50:i % 50 + 1]}, timeout=120).status_code
+            with ThreadPoolExecutor(200) as pool:
+                codes = list(pool.map(post, range(200)))
+        finally:
+            proc.terminate()
+            proc.wait(20)
+        assert codes.count(200) == 200, f"cold start {attempt}: {200 - codes.count(200)} errors"
+    assert not (storage / "logs/model_server.log").exists()             # nothing unexpected was logged
+
+
+def test_model_loads_never_overlap(tmp_path, monkeypatch):
+    """REL-1 root cause: PyCaret's load_model swaps sys.stdout/sys.stderr while it checks library versions, so two
+    loads at the same time in one process can fail ('Bad file descriptor'). Loads must run one at a time, and a
+    model asked for by many requests at once is loaded once."""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    import utils
+    from app.serving import ModelCache
+    for j in ("job_a", "job_b"):
+        (tmp_path / j / "models").mkdir(parents=True)
+        (tmp_path / j / "models/model.pkl").write_bytes(b"x")
+    state = {"now": 0, "max": 0, "loads": 0}
+    guard = threading.Lock()
+
+    class FakePyCaret:
+        @staticmethod
+        def load_model(path, verbose=False):
+            with guard:
+                state["now"] += 1
+                state["loads"] += 1
+                state["max"] = max(state["max"], state["now"])
+            time.sleep(0.05)
+            with guard:
+                state["now"] -= 1
+            return object()
+    monkeypatch.setattr(utils, "pycaret_module", lambda task: FakePyCaret)
+    cache = ModelCache(tmp_path)
+    with ThreadPoolExecutor(40) as pool:
+        list(pool.map(lambda i: cache.get(["job_a", "job_b"][i % 2], "classification", "y"), range(200)))
+    assert state["max"] == 1 and state["loads"] == 2, state

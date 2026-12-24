@@ -1521,7 +1521,7 @@ uv run python -m app.serve --model-server --workers 4    # port: model_server_po
 curl -X POST localhost:8001/predict/churn -H "X-API-Key: $TOKEN" -H "Content-Type: application/json" -d '{"rows": [...]}'
 ```
 
-It only predicts with models in use, from the same `storage/` and with the same tokens, and logs to the same place, so feedback and monitoring work across both. Each worker process keeps up to 5 models loaded, with one lock per model. Four workers answer four requests at once.
+It only predicts with models in use, from the same `storage/` and with the same tokens, and logs to the same place, so feedback and monitoring work across both. Each worker process keeps up to 5 models loaded (`model_cache_size`), with one lock per model; a model is loaded once per worker, one load at a time. Four workers answer four requests at once. Unexpected errors are answered in plain words and written with their details to `storage/logs/model_server.log` (main server: `storage/logs/server.log`).
 
 ### 14.11 Reproducing a run, and MLflow
 

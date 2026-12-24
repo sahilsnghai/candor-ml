@@ -216,23 +216,37 @@ class ModelCache:
         self.runs, self.size = Path(runs_dir), size
         self.models: OrderedDict = OrderedDict()
         self.lock = threading.Lock()
+        # One model load at a time per process (REL-1): PyCaret's load_model swaps sys.stdout / sys.stderr while
+        # it checks library versions, so two loads at once (a burst of requests right after start) could fail
+        # with "Bad file descriptor". Loads are rare and short; predictions keep their own per-model locks.
+        self.load_lock = threading.Lock()
 
-    def get(self, job_id: str, task: str, target: str):
+    def _cached(self, job_id: str):
         with self.lock:
             if job_id in self.models:
                 self.models.move_to_end(job_id)
                 return self.models[job_id]
+        return None
+
+    def get(self, job_id: str, task: str, target: str):
+        entry = self._cached(job_id)
+        if entry:
+            return entry
         run = self.runs / job_id
         if not (run / "models/model.pkl").exists():
             raise FileNotFoundError("model not ready - the job must be completed")
         from utils import load_schema, pycaret_module
-        pc = pycaret_module(task)
-        entry = (pc, pc.load_model(str(run / "models/model"), verbose=False), load_schema(run), target,
-                 threading.Lock())
-        with self.lock:
-            self.models[job_id] = entry
-            while len(self.models) > self.size:   # keep memory bounded
-                self.models.popitem(last=False)
+        with self.load_lock:
+            entry = self._cached(job_id)   # another request may have loaded it while we waited
+            if entry:
+                return entry
+            pc = pycaret_module(task)
+            entry = (pc, pc.load_model(str(run / "models/model"), verbose=False), load_schema(run), target,
+                     threading.Lock())
+            with self.lock:
+                self.models[job_id] = entry
+                while len(self.models) > self.size:   # keep memory bounded
+                    self.models.popitem(last=False)
         return entry
 
     def drop(self, job_id: str):
@@ -249,6 +263,23 @@ class ModelCache:
                                        explain=500 if explain else 0, run_root=self.runs / job_id,
                                        explain_method=explain_method)
         return out, notes, schema
+
+
+def log_unexpected(log_file: Path, where: str):
+    """Write the current traceback to the real stderr and to log_file. Once PyCaret is imported, uvicorn's error
+    log and sys.stderr no longer reach the console, so unexpected errors left no trace (REL-1)."""
+    import os
+    import sys
+    import traceback
+    text = f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} ERROR in {where} (pid {os.getpid()}):\n" \
+           f"{traceback.format_exc()}"
+    print(text, file=sys.__stderr__, flush=True)
+    try:
+        Path(log_file).parent.mkdir(parents=True, exist_ok=True)
+        with open(log_file, "a") as f:
+            f.write(text + "\n")
+    except OSError:
+        pass
 
 
 def drift_flag(notes: list) -> int:

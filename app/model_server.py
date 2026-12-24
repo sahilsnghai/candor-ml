@@ -24,6 +24,7 @@ sys.path.insert(0, str(CODE_ROOT / "src"))
 from app.jobstore import JobStore  # noqa: E402
 from app.serve import is_local, same_origin  # noqa: E402
 from app.serving import ModelCache, Registry, drift_flag, rows_response  # noqa: E402
+from app.serving import log_unexpected as serving_log_unexpected  # noqa: E402
 from app.users import Users  # noqa: E402
 import settings  # noqa: E402
 
@@ -60,6 +61,18 @@ async def require_user(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def catch_everything(request: Request, call_next):
+    """Outermost layer (added last): an error anywhere (middleware, reading the request, writing the answer) is
+    logged with its traceback and answered in plain words, never a bare 'Internal Server Error' (REL-1)."""
+    try:
+        return await call_next(request)
+    except Exception:
+        log_unexpected(request.url.path)
+        return JSONResponse({"detail": "the model server hit an unexpected problem (details are in its log). "
+                                       "Please try again"}, status_code=500)
+
+
 class Rows(BaseModel):
     rows: list[dict] = Field(..., min_length=1, max_length=10000)
     explain: bool = False
@@ -73,8 +86,23 @@ def clean_deep(v):
     return v.item() if hasattr(v, "item") else v
 
 
+def log_unexpected(where: str):
+    serving_log_unexpected(STORAGE / "logs/model_server.log", where)
+
+
 @app.post("/predict/{name}")
 def predict(name: str, req: Rows):
+    try:
+        return _predict(name, req)
+    except HTTPException:
+        raise
+    except Exception:
+        log_unexpected(f"/predict/{name}")
+        raise HTTPException(500, "the model server hit an unexpected problem (details are in its log). "
+                                 "Please try again; if it keeps happening, tell whoever runs the server") from None
+
+
+def _predict(name: str, req: Rows):
     prod = REGISTRY.production(name)
     if not prod:
         raise HTTPException(404, f"no model in use called '{name}'")

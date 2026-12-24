@@ -183,12 +183,12 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** UI, params.yaml and API defaults are identical; no dataset-specific default.
 **Test:** `tests/test_config.py::test_one_source_of_defaults`
 
-### REL-1 · Medium · Open
+### REL-1 · Medium · Fixed
 **Problem:** [#15] The model server returns 500 on ~1% of requests right after a cold start, without a traceback.
 **Proof:** Review: 3 cold bursts of 200 requests: 1, 0, 2 errors. Cause unverified (likely concurrent first loads outside the lock).
-**Fix plan:** Load under a per-job lock in `ModelCache.get`; log every unexpected exception with its traceback.
+**Fix plan:** Reproduced (4 workers, 200 parallel cold requests: errors in 6 of 9 cold starts). Root cause from the logged traceback: PyCaret's `load_model` → `_get_deps_info` swaps `sys.stdout`/`sys.stderr` while importing, so overlapping loads in one process fail with `OSError: Bad file descriptor` (and the swap hid the tracebacks). Fix: one load at a time per process in `ModelCache.get` (each model loaded once), and `serving.log_unexpected` writes tracebacks to `sys.__stderr__` and `storage/logs/*.log`.
 **Done when:** 200 parallel requests on a cold cache give 0 errors.
-**Test:** `tests/test_serving.py::test_cold_cache_parallel_requests` (slow)
+**Test:** `tests/test_serving.py::test_model_loads_never_overlap` (fast: 40 parallel loads before, 1 after), `::test_cold_cache_parallel_requests` (slow: real 4-worker server, 3 cold starts × 200 requests, 0 errors)
 
 ### REL-2 · Low · Open
 **Problem:** [#20] CSV parsing during upload runs on the event loop and blocks the server.

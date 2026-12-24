@@ -131,7 +131,7 @@ The API runs **the same three scripts**, each job in its own folder `storage/run
 | `examples/` | Ready `params.yaml` variants: `01`–`09` (churn, debug, fraud, house, feature engineering, flowers, stack, custom grid, all models), `store_sales.yaml`, `store_sales_joined.yaml` (Kaggle Store Sales, with holidays + oil joined) |
 | `scripts/` | `make_sample_data.py` (practice CSVs into `data/raw/`), `cleanup_storage.py`, `users.py` (accounts) |
 | `docs/` | This documentation set (index: [README.md](README.md)) |
-| `storage/` | UI/API data (git- and DVC-ignored): `automl.db` (jobs, registry, prediction log), `users.json`, `pycaret.log`, `datasets/<id>/{data.csv,meta.json}`, `runs/<job>/{job.json,params.yaml,log.txt,.exit_<stage>,data/,models/,reports/,predictions/}` |
+| `storage/` | UI/API data (git- and DVC-ignored): `logs/` (unexpected server errors with tracebacks), `automl.db` (jobs, registry, prediction log), `users.json`, `pycaret.log`, `datasets/<id>/{data.csv,meta.json}`, `runs/<job>/{job.json,params.yaml,log.txt,.exit_<stage>,data/,models/,reports/,predictions/}` |
 | `data/raw/` | Your CSV files (tracked by DVC), e.g. `data/raw/store-sales/` (Kaggle zip contents + `store_sales_future.csv` = train + test days with empty sales) |
 | `data/processed/`, `models/`, `reports/` | CLI/DVC outputs (created by `dvc repro` or the stage scripts) |
 
