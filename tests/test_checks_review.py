@@ -188,3 +188,19 @@ def test_data_errors():
     assert any("3 different values" in e for e in data_errors(df, "ok", "classification", group_column="g", folds=5))
     assert data_errors(df, "ok", "classification", group_column="g", folds=2) == []      # 2 groups left for training
     assert data_errors(df, "ok", "regression") == []
+
+
+# ---------------------------------------------------------------- ML-4: confidence ranges by group / series
+def test_group_bootstrap_is_wider():
+    """Rows of one group are right or wrong together (strongly correlated). Re-sampling single rows pretends there
+    are 600 independent answers; there are really 30 groups, so the honest range is much wider."""
+    from checks import bootstrap_ci
+    rng = np.random.default_rng(0)
+    groups = np.repeat(np.arange(30), 20)
+    right = np.repeat(rng.random(30) < 0.7, 20)                     # whole groups right or wrong
+    y = np.ones(600, int)
+    pred = np.where(right, 1, 0)
+    acc = lambda a, b: float((a == b).mean())                        # noqa: E731
+    lo_r, hi_r = bootstrap_ci(acc, y, pred)
+    lo_g, hi_g = bootstrap_ci(acc, y, pred, groups=groups)
+    assert (hi_g - lo_g) > 3 * (hi_r - lo_r)

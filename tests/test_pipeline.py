@@ -66,6 +66,7 @@ def test_group_split_keeps_group_out_of_features(tmp_path):
     assert set(train.customer).isdisjoint(test.customer)
     assert "customer" not in [f["name"] for f in out["schema"]["features"]]
     assert (tmp_path / "run/reports/plots/Confusion Matrix.png").exists()
+    assert out["summary"]["test_ci_method"] == "whole groups of 'customer'"        # ML-4
 
 
 def test_time_split_regression(tmp_path):

@@ -522,8 +522,17 @@ def evaluate(p: dict):
     summary.update(test_rows=int(ok.sum()), baseline_mae=None if baseline_mae is None else round(baseline_mae, 4),
                    interval=0.8)
     yt, yp = a[ok], m[ok]
-    summary["test_ci"] = {"mae": bootstrap_ci(lambda x, y: float(np.mean(np.abs(x - y))), yt, yp),
-                          "rmse": bootstrap_ci(lambda x, y: float(np.sqrt(np.mean((x - y) ** 2))), yt, yp)}
+    # neighbouring steps of a series are related, so single steps would give too narrow a range (ML-4):
+    # re-sample whole series, or with one series, blocks of consecutive steps
+    series = joined.index.get_level_values(ID).to_numpy()[ok]
+    if len(set(series)) > 1:
+        boot, summary["test_ci_method"] = series, "whole series"
+    else:
+        block = max(2, int(round(np.sqrt(len(yt)))))
+        boot, summary["test_ci_method"] = np.arange(len(yt)) // block, f"blocks of {block} time steps"
+    summary["test_ci"] = {
+        "mae": bootstrap_ci(lambda x, y: float(np.mean(np.abs(x - y))), yt, yp, groups=boot),
+        "rmse": bootstrap_ci(lambda x, y: float(np.sqrt(np.mean((x - y) ** 2))), yt, yp, groups=boot)}
     summary["exam_keys"] = ["baseline_mae", "test_ci"]   # computed from the exam rows (EXAM-1)
     json.dump(summary, open(sp, "w"), indent=2, default=str)
     exam_print("TEST SCORES:", sc)

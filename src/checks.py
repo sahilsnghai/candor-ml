@@ -690,14 +690,24 @@ def drift_report(df: pd.DataFrame, schema: list, warn_share: float = 0.05) -> li
 # =====================================================================
 # Confidence range for a test score
 # =====================================================================
-def bootstrap_ci(score_fn, y_true, y_pred, n: int = 500, seed: int = 42, level: float = 0.95):
+def bootstrap_ci(score_fn, y_true, y_pred, n: int = 500, seed: int = 42, level: float = 0.95, groups=None):
     """Re-scores the test set on n random resamples. Returns (low, high), or None if impossible.
-    A wide range means the test set is too small to tell close models apart."""
+    A wide range means the test set is too small to tell close models apart.
+    groups: re-sample whole groups (customers of a group split, series of a forecast) instead of single rows.
+    Rows of one group tend to be right or wrong together, so treating them as independent makes the range
+    too narrow (ML-4)."""
     y_true, y_pred = np.asarray(y_true), np.asarray(y_pred)
     rng = np.random.RandomState(seed)
+    members = None
+    if groups is not None:
+        codes, uniq = pd.factorize(pd.Series(np.asarray(groups)).astype(str))
+        members = [np.where(codes == k)[0] for k in range(len(uniq))]
     vals = []
     for _ in range(n):
-        idx = rng.randint(0, len(y_true), len(y_true))
+        if members is not None:
+            idx = np.concatenate([members[k] for k in rng.randint(0, len(members), len(members))])
+        else:
+            idx = rng.randint(0, len(y_true), len(y_true))
         try:
             vals.append(score_fn(y_true[idx], y_pred[idx]))
         except ValueError:

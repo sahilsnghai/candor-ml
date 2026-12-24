@@ -482,7 +482,7 @@ Imagine 100 payments: 10 are fraud. The model flags 12; 8 of them are really fra
 
 ### 7.5 The confidence range
 
-Under each exam score you see "likely 0.58 – 0.66". With a different exam, the score would likely land in this range. If two runs have overlapping ranges, they may not really be different. Small exams give wide ranges.
+Under each exam score you see "likely 0.58 – 0.66". With a different exam, the score would likely land in this range. If two runs have overlapping ranges, they may not really be different. Small exams give wide ranges. The range is worked out by re-scoring the exam many times on random re-samples. With a group split it re-samples whole groups (all rows of one customer together), and for forecasts whole series (or blocks of days for a single series), because rows that belong together tend to be right or wrong together; treating them as separate would make the range look too narrow. Hover over the range to see which was used.
 
 ---
 

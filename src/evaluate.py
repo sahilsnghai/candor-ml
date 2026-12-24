@@ -101,11 +101,15 @@ EXAM_KEYS = ["test_drift", "test_ci", "test_scores_at_50pct", "fairness", "test_
 summary["test_drift"] = drift_report(X, schema["features"]) if schema else []
 progress(98, "Working out how sure we can be of the scores")
 n_boot = 500 if len(test) <= 20000 else 200
-summary["test_ci"] = {k: bootstrap_ci(fn, yt, yp, n=n_boot) for k, fn in score_fns.items()}
+# group split: re-sample whole groups, since rows of one customer are right or wrong together (ML-4)
+gcol = p["data"].get("group_column") if p["data"].get("split") == "group" else None
+boot_groups = test[gcol].values if gcol and gcol in test.columns else None
+summary["test_ci_method"] = f"whole groups of '{gcol}'" if boot_groups is not None else "single rows"
+summary["test_ci"] = {k: bootstrap_ci(fn, yt, yp, n=n_boot, groups=boot_groups) for k, fn in score_fns.items()}
 summary["exam_warnings"] = []
 if task == "classification" and avg == "binary" and proba is not None:
     # ML-1: could the exam score be a coin flip? does the model flag almost everyone?
-    summary["test_ci"]["auc"] = bootstrap_ci(metrics.roc_auc_score, yt, proba[:, 1], n=n_boot)
+    summary["test_ci"]["auc"] = bootstrap_ci(metrics.roc_auc_score, yt, proba[:, 1], n=n_boot, groups=boot_groups)
     summary["exam_warnings"] += exam_skill_warnings(summary["test_ci"]["auc"], float(yp.mean()), float(yt.mean()),
                                                     str(pos))
 if task == "classification":

@@ -1112,7 +1112,7 @@ Note: plain `predict_model` uses the 50% cut-off. To use the saved one (and the 
 | `reports/model_comparison.csv` | Leaderboard of all compared models (cross-validated on train data) | Sorted by your `sort_metric`. Also look at `TT (Sec)` = training time. If a fast model is within ~1% of the best, it may be the better choice. |
 | `reports/best_model.json` | Name and parameters of the final model | See what tuning picked |
 | `reports/metrics.json` | Scores on the held-out **test set** | The honest number to report |
-| `reports/summary.json` → `test_ci` | 95% confidence range of each test score (bootstrap) | Wide range = test set too small to tell close runs apart. If two runs' ranges overlap a lot, they may not really differ. |
+| `reports/summary.json` → `test_ci` | 95% confidence range of each test score (bootstrap; `test_ci_method`: single rows, whole groups for a group split, whole series or blocks of time steps for forecasts) | Wide range = test set too small to tell close runs apart. If two runs' ranges overlap a lot, they may not really differ. |
 | `reports/summary.json` → `data_checks` | Split notes + leakage check per column | Any `suspicious_columns`? Fix those before trusting any score. |
 | `reports/summary.json` → `threshold` | The yes/no cut-off search | Cut-off used, score at 50% vs at the chosen cut-off |
 | `models/schema.json` | Columns, types and cut-off the model expects | Used by `predict.py` and the API |
