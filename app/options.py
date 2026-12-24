@@ -13,6 +13,8 @@ Field types: select, bool, number, text, column, columns, multiselect, json
   show_if          -> field is only shown when another field has a given value
   advanced         -> hidden behind "Show advanced options"
 """
+import sys
+from pathlib import Path
 
 TASK_GUIDE = {
     "classification": {
@@ -986,7 +988,27 @@ MODEL_PARAMS_HELP = {
 }
 
 
+def _with_params_defaults(sections: list) -> list:
+    """Field defaults come from params.yaml (the one source of defaults, VAL-3), so the UI, the CLI and the API
+    start from the same values; the "default" written above is only used for keys params.yaml doesn't have."""
+    import copy
+
+    import yaml
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+    import settings
+    params = yaml.safe_load(settings.load()["params_file"].read_text()) or {}
+    out = copy.deepcopy(sections)
+    for f in (f for sec in out for f in sec["fields"] if "default" in f):
+        d = params
+        for k in f["key"].split("."):
+            d = d.get(k, KeyError) if isinstance(d, dict) else KeyError
+        if d is not KeyError:
+            f["default"] = d if d is not None or f["type"] != "column_list" else []
+    return out
+
+
 def all_options() -> dict:
-    return {"task_guide": TASK_GUIDE, "sections": SECTIONS, "presets": PRESETS, "result_help": RESULT_HELP,
+    return {"task_guide": TASK_GUIDE, "sections": _with_params_defaults(SECTIONS), "presets": PRESETS,
+            "result_help": RESULT_HELP,
             "goals": GOALS,
             "model_params": MODEL_PARAMS, "model_params_help": MODEL_PARAMS_HELP}

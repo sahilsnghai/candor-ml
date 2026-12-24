@@ -214,7 +214,7 @@ The model can only learn from numbers, with no empty cells. Cleaning prepares th
 
 | Option | Default | Simple explanation | When to change |
 |---|---|---|---|
-| Fill empty numbers with (`numeric_imputation`) | median (UI) | The middle value of the column | `mean` (average) is fine when there are no extreme values; `zero` if empty really means 0 |
+| Fill empty numbers with (`numeric_imputation`) | median | The middle value of the column | `mean` (average) is fine when there are no extreme values; `zero` if empty really means 0 |
 | Fill empty categories with (`categorical_imputation`) | mode | The most common value | Use a text like `"missing"` if being empty means something (e.g. "no payment method set") |
 | Smart filling (`imputation_type: iterative`) | simple | Predicts each empty cell from the other columns | Many related columns with gaps. Slower. |
 | Scale numbers (`normalize`) | on | Puts all numbers on a similar scale. Important for linear models, KNN, SVM, neural networks. Trees do not care. | Keep on |
@@ -490,7 +490,7 @@ Under each exam score you see "likely 0.58 – 0.66". With a different exam, the
 
 From top to bottom:
 
-1. **Verdict**: one or two sentences in plain words ("right 81% of the time, catches 71% of real survivors").
+1. **Verdict**: one or two sentences in plain words ("right 80% of the time, catches 70% of real survivors").
 2. **Warnings** (yellow/red boxes): read them. For example "accuracy is misleading here", "most alarms are false", "possible leak", "the exam rows look different from the training rows".
 3. **Yes/no cut-off** box: the chosen cut-off and the comparison with 50%.
 4. **Score cards**: each score with its confidence range and a sentence explaining it.
@@ -750,7 +750,7 @@ Download each file from Kaggle (you need a free account; for competitions, click
 data: {target: Survived, drop_columns: [PassengerId, Name, Ticket, Cabin], sensitive_columns: [Sex]}
 compare: {models: [lr, rf, et, lightgbm], sort_metric: F1}
 ```
-- **What to expect:** AUC about 0.82, F1 about 0.74 (our test run: 0.825 / 0.742). The fairness table shows a huge difference between women and men, because survival really was very different ("women and children first").
+- **What to expect:** AUC about 0.83, F1 about 0.73 (our test run: 0.829 / 0.733; it was 0.825 / 0.742 before empty ages were filled with the median instead of the mean). The fairness table shows a huge difference between women and men, because survival really was very different ("women and children first").
 
 ### 12.2 Telco Customer Churn (classification, medium)
 - **Link:** https://www.kaggle.com/datasets/blastchar/telco-customer-churn (7,043 rows)

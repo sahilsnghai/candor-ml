@@ -409,7 +409,7 @@ PyCaret learns all preprocessing **from the training folds only** and applies th
 | Param | Values | Default | Reasoning |
 |---|---|---|---|
 | `imputation_type` | `simple`, `iterative`, `null` | `simple` | `simple` = fill each column on its own (fast, usually enough). `iterative` = predict each missing value from the other columns (better when >10% missing and columns are related, but slower). `null` = do nothing (only if your data has no missing values or the model handles them, e.g. lightgbm). |
-| `numeric_imputation` | `mean`, `median`, `mode`, `knn`, `drop`, `zero`, or a number | `mean` | `mean`: normal-shaped columns. **`median`: skewed columns or outliers (salary, price, amount)**, the safest default. `knn`: copy from the 5 most similar rows (good, slower). `zero`: when missing truly means 0 (e.g. "number of complaints"). `drop`: remove rows (only if very few). |
+| `numeric_imputation` | `mean`, `median`, `mode`, `knn`, `drop`, `zero`, or a number | `median` | `mean`: normal-shaped columns. **`median`: skewed columns or outliers (salary, price, amount)**, the safest default. `knn`: copy from the 5 most similar rows (good, slower). `zero`: when missing truly means 0 (e.g. "number of complaints"). `drop`: remove rows (only if very few). |
 | `categorical_imputation` | `mode`, `drop`, or any text | `mode` | `mode` = most frequent value. Use a text like `"unknown"` when "missing" itself carries meaning (customer refused to answer). |
 
 **Examples:**
@@ -908,7 +908,7 @@ Things to try next:
 ```bash
 dvc exp run -S compare.sort_metric=Recall        # catch more churners
 dvc exp run -S preprocess.fix_imbalance=true     # SMOTE
-dvc exp run -S preprocess.numeric_imputation=median
+dvc exp run -S preprocess.numeric_imputation=mean
 ```
 
 **Example 03: "Is this transaction fraud?"**

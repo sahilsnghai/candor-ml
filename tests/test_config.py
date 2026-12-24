@@ -111,3 +111,27 @@ def test_lightgbm_typo_refused():
                                     "catboost": {"depth": 6, "iteratons": 100}}
     errs = " ".join(config_errors(p))
     assert "'colsample_bytre'" in errs and "'iteratons'" in errs and "setting 'eta'" not in errs
+
+
+UI_ONLY = {"preprocess.extra"}   # free-form PyCaret options the form merges into preprocess
+
+
+def test_one_source_of_defaults(make_client):
+    """VAL-3: the UI form, params.yaml and the API start from the same values; nothing dataset-specific."""
+    from app.options import all_options
+
+    def get(d, key):
+        for k in key.split("."):
+            if not isinstance(d, dict) or k not in d:
+                return KeyError
+            d = d[k]
+        return d
+    fields = [f for s in all_options()["sections"] for f in s["fields"] if "default" in f and f["key"] not in UI_ONLY]
+    assert fields
+    for f in fields:
+        v = get(BASE, f["key"])
+        assert v is not KeyError, f"{f['key']} has a UI default but no params.yaml default"
+        assert (v or None) == (f["default"] or None), f"{f['key']}: UI {f['default']!r} vs params.yaml {v!r}"
+    assert make_client().get("/api/params/default").json() == BASE
+    assert BASE["data"]["drop_columns"] == []                                  # no dataset-specific column names
+    assert BASE["preprocess"]["numeric_imputation"] == "median"

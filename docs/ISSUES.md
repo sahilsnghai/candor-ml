@@ -176,7 +176,7 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** `num_leavs` stops the run with a plain message; aliases like `feature_fraction` work.
 **Test:** `tests/test_config.py::test_lightgbm_typo_refused`
 
-### VAL-3 · Low · Open
+### VAL-3 · Low · Fixed
 **Problem:** [#17] Defaults differ: `numeric_imputation` is median in the UI and mean in `params.yaml`; the `params.yaml` default `drop_columns: [customer_id]` leaks into API calls.
 **Proof:** Review defaults diff.
 **Fix plan:** `params.yaml` is the single source of defaults (`median`, `drop_columns: []`); `app/options.py` reads its defaults from it.

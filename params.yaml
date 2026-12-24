@@ -13,7 +13,7 @@ data:
   target: churn               # name of the column you want to predict
   test_size: 0.2              # 20% of rows kept aside for the final exam
   stratify: true              # keep class ratio same in train/test (classification only)
-  drop_columns: [customer_id] # ID / useless / leaky columns to remove
+  drop_columns: []            # ID / useless / leaky columns to remove, e.g. [customer_id]
   drop_duplicates: true       # remove exact duplicate rows
   split: random               # random | group | time   (README 6.2b)
                               #   group: all rows of one group_column value go to train OR test
@@ -39,8 +39,11 @@ data:
 preprocess:
   # --- missing values ---
   imputation_type: simple           # simple | iterative | null (null = do nothing)
-  numeric_imputation: mean          # mean | median | mode | knn | drop | zero | <number>
+  numeric_imputation: median        # median | mean | mode | knn | drop | zero | <number> (median: robust to odd values)
   categorical_imputation: mode      # mode | drop | <text value>
+
+  # --- target (regression only; ignored for classification) ---
+  transform_target: false           # reshape a long-tailed target (prices) before training
 
   # --- categorical encoding ---
   max_encoding_ohe: 25              # one-hot if a column has <= 25 unique values, else target encoding
