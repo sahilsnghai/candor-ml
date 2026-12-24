@@ -152,3 +152,16 @@ def test_joined_columns_are_past_only_unless_known_in_advance():
     assert "'oil'" in errs and "known_in_advance" in errs and "is_holiday" not in errs
     p["data"]["joins"][0]["known_in_advance"] = "yes"
     assert any("known_in_advance must be true or false" in e for e in config_errors(p))
+
+
+def test_mase_is_per_series():
+    """ML-5: the same definition AutoGluon uses to pick the winner: each series' error divided by that series' own
+    in-sample seasonal error, then averaged. Hand-computed: A = 1/1 = 1.0, B = 10/20 = 0.5 -> 0.75.
+    The old pooled scale gave 5.5 / 10.5 = 0.524."""
+    from forecasting import per_series_mase
+    history = {"A": np.array([1, 2, 3, 4.0]), "B": np.array([10, 30, 10, 30.0])}
+    actual = {"A": np.array([5, 6.0]), "B": np.array([10, 30.0])}
+    pred = {"A": np.array([5, 8.0]), "B": np.array([20, 20.0])}
+    assert per_series_mase(actual, pred, history, season=1) == pytest.approx(0.75)
+    history["C"], actual["C"], pred["C"] = np.array([7, 7, 7.0]), np.array([7, 7.0]), np.array([8, 8.0])
+    assert per_series_mase(actual, pred, history, season=1) == pytest.approx(0.75)   # constant series: undefined, skipped

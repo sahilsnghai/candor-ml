@@ -466,15 +466,30 @@ def train(p: dict):
 # =====================================================================
 # Stage 3: evaluate
 # =====================================================================
-def scores(actual: np.ndarray, pred: np.ndarray, low: np.ndarray, high: np.ndarray, scale: float) -> dict:
+def per_series_mase(actual: dict, pred: dict, history: dict, season: int) -> float:
+    """MASE as AutoGluon defines it (the score that picked the winner, ML-5): for each series, its mean absolute error
+    divided by its own in-sample error of "repeat the value from one season earlier", then the average over series.
+    Constant series (that error is 0) are undefined and skipped. dicts: series -> numpy array."""
+    ratios = []
+    for item, a in actual.items():
+        h = np.asarray(history.get(item, []), float)
+        if len(h) <= season:
+            continue
+        scale = float(np.nanmean(np.abs(h[season:] - h[:-season])))
+        a, f = np.asarray(a, float), np.asarray(pred[item], float)
+        ok = ~np.isnan(a) & ~np.isnan(f)
+        if scale > 0 and ok.any():
+            ratios.append(float(np.mean(np.abs(a[ok] - f[ok]))) / scale)
+    return float(np.mean(ratios)) if ratios else float("nan")
+
+
+def scores(actual: np.ndarray, pred: np.ndarray, low: np.ndarray, high: np.ndarray) -> dict:
     err = actual - pred
     nz = np.abs(actual) > 1e-9
     out = {"mae": float(np.mean(np.abs(err))), "rmse": float(np.sqrt(np.mean(err ** 2))),
            "coverage": float(np.mean((actual >= low) & (actual <= high)))}
     if nz.any():
         out["mape"] = float(np.mean(np.abs(err[nz] / actual[nz])))
-    if scale > 0:
-        out["mase"] = float(out["mae"] / scale)
     if (actual >= 0).all():   # the Kaggle store-sales metric; forecasts below 0 count as 0
         out["rmsle"] = float(np.sqrt(np.mean((np.log1p(np.clip(pred, 0, None)) - np.log1p(actual)) ** 2)))
     return out
@@ -496,13 +511,17 @@ def evaluate(p: dict):
     a, m = joined[target].to_numpy(float), joined["mean"].to_numpy(float)
     lo, hi = joined[LOW].to_numpy(float), joined[HIGH].to_numpy(float)
     ok = ~np.isnan(a)
-    # MASE scale: average error of "repeat the last season" inside the training history
     from autogluon.timeseries.utils.datetime import get_seasonality
     season = max(1, get_seasonality(freq))
-    diffs = [np.abs(x[season:] - x[:-season]) for _, g in train.groupby(level=ID)
-             for x in [g[target].to_numpy(float)] if len(x) > season]
-    scale = float(np.nanmean(np.concatenate(diffs))) if diffs else 0.0
-    sc = {k: round(v, 4) for k, v in scores(a[ok], m[ok], lo[ok], hi[ok], scale).items()}
+    sc = scores(a[ok], m[ok], lo[ok], hi[ok])
+    # MASE per series, the same definition that picked the winner (a pooled scale gave a different number, ML-5)
+    by = joined.reset_index()
+    mase = per_series_mase({k: g[target].to_numpy(float) for k, g in by.groupby(ID)},
+                           {k: g["mean"].to_numpy(float) for k, g in by.groupby(ID)},
+                           {k: g[target].to_numpy(float) for k, g in train.reset_index().groupby(ID)}, season)
+    if not np.isnan(mase):
+        sc["mase"] = mase
+    sc = {k: round(v, 4) for k, v in sc.items()}
     # baseline for the verdict: repeat the last season of each series
     base = []
     for item, g in train.groupby(level=ID, sort=False):

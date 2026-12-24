@@ -133,7 +133,9 @@ MODELS = {
 METRICS = {
     "forecast": [
         {"value": "MASE", "label": "MASE (vs repeating the last season)", "higher_is_better": False,
-         "help": "Below 1 = better than simply repeating the last season. Works across series of any size. Recommended."},
+         "help": "Each series' misses compared with how wrong 'repeat the value from one season earlier' was in that "
+                 "series' own history, averaged over series. Below 1 = better than that simple rule. Works across "
+                 "series of any size. Recommended."},
         {"value": "MAE", "label": "Average miss (MAE)", "higher_is_better": False,
          "help": "Average size of the miss in the target's unit. Big series count more."},
         {"value": "RMSE", "label": "Avoid big misses (RMSE)", "higher_is_better": False,

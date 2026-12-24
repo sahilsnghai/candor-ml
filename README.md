@@ -840,7 +840,7 @@ forecast:
 **How it works.**
 1. **Ingest:** one row per series per time step. The frequency is detected; when a few dates are missing (e.g. shops closed on Christmas) the most common step between dates is used, with a note. Gaps are filled, and series too short for the backtests are left out (with a note). The **last `horizon` steps of every series** are the exam.
 2. **Train:** [AutoGluon](https://auto.gluon.ai) races the chosen models on `backtest_windows` past periods **inside the training part**, so the exam is never used to choose. It keeps the best model or a weighted team (`ensemble`).
-3. **Evaluate:** forecasts the exam steps and reports MAE, RMSE, MAPE, MASE, RMSLE (when no value is negative) and **coverage** (share of real values inside the 80% range). It also compares against "repeat the last season" and draws `reports/plots/forecast.png`.
+3. **Evaluate:** forecasts the exam steps and reports MAE, RMSE, MAPE, MASE, RMSLE (when no value is negative) and **coverage** (share of real values inside the 80% range). It also compares against "repeat the last season" and draws `reports/exam_plots/forecast.png` (shown after the exam is revealed). MASE is per series, the same definition AutoGluon uses to pick the winner.
 4. **Predict:** `python src/predict.py --input history.csv` forecasts the `horizon` steps after the end of the history: `series, timestamp, prediction, low, high` (low/high = 10%/90%). With `covariates`, add the future rows with the target empty and the planned values filled in.
 
 **Models** (`forecast.models`):
@@ -856,7 +856,7 @@ forecast:
 
 **TimesFM 3** (Google, 330M parameters, `google/timesfm-3.0-pytorch`) is not part of AutoGluon. `src/forecast_models.py` wraps it as an AutoGluon model, so it races and joins teams like the others. It uses `covariates` natively ("past-future covariates") and gives 9 quantiles, from which the 80% range is taken.
 
-Example (3 shops, 200 days, a promo column, 15 models, `time_limit: 15`, CPU, 200 s): the weighted team scored MASE 0.44, TimesFM 3 0.49, LightGBM per step 0.59, TiDE 0.92, ETS 0.98 and "repeat the last season" 1.08. On the exam it was off by 2.8 sales on average, where repeating the last season was off by 8.2. MASE below 1 means better than repeating the last season.
+Example (3 shops, 200 days, a promo column, 15 models, `time_limit: 15`, CPU, 200 s): the weighted team scored MASE 0.44, TimesFM 3 0.49, LightGBM per step 0.59, TiDE 0.92, ETS 0.98 and "repeat the last season" 1.08. On the exam it was off by 2.8 sales on average, where repeating the last season was off by 8.2. MASE below 1 means smaller misses than repeating the previous season made in each series' own history; the exam comparison with "repeat the last season" is reported separately.
 
 The UI hides the classification/regression sections for forecasts and shows a **Forecast settings** section. The date column is picked automatically; **Series columns** is a multi-column picker.
 

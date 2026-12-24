@@ -293,7 +293,7 @@ It never moves for a model that doesn't beat guessing. Every run also scores a "
 | How far ahead (`forecast.horizon`) | 14 | Steps to forecast (days, if the data is daily). The last this-many steps of each series are the exam. |
 | How often is there a value? (`forecast.freq`) | detect | Every hour / day / week / month... **Leave it on "Detect automatically"** unless detection fails. Never pick something finer than your dates (e.g. "Every hour" for daily sales): that makes 23 of every 24 steps empty. The tool stops at once and tells you the right one. A coarser choice (weekly for daily data) adds the days up into weeks. |
 | Models to race (`forecast.models`) | 5 models | See [6.3](#63-forecasting-models) |
-| Score that picks the winner (`forecast.metric`) | MASE | MASE below 1 = better than "repeat the last season". RMSLE for many series of very different sizes (used by sales competitions). |
+| Score that picks the winner (`forecast.metric`) | MASE | MASE: each series' error divided by how wrong "repeat the value from one season earlier" was **in that series' own history**, averaged over series; below 1 = smaller misses than that rule made in the past. RMSLE for many series of very different sizes (used by sales competitions). |
 | Columns known in advance (`forecast.covariates`) | none | Number columns you also know for the future: planned price, promotion 0/1, holiday 0/1. They can come from other files (5.12). Gaps are filled with the last known value of that series (never a later one); empty values before the first known one become 0, with a note. |
 | Allow a team of models (`forecast.ensemble`) | on | A weighted mix of the best models |
 | Past periods to test on (`forecast.backtest_windows`) | 2 | How many past periods the race is judged on. More = more reliable, slower, needs longer series. |
@@ -469,7 +469,7 @@ Imagine 100 payments: 10 are fraud. The model flags 12; 8 of them are really fra
 
 | Score | Meaning |
 |---|---|
-| **MASE** | Below 1 = better than "repeat the last season". 0.5 = half the error. |
+| **MASE** | Each series' average miss divided by that series' typical miss of "repeat the value from one season earlier" in its own history, then averaged over series. Below 1 = smaller misses than that simple rule made in the past; 0.5 = half. It is not the same as beating "repeat the last season" on the exam: the verdict above the cards checks that directly. |
 | **MAE / RMSE / MAPE / RMSLE** | As above |
 | **WQL** | Scores the whole likely-low-to-likely-high range |
 | **Coverage** | Share of real values inside the 80% range. Close to 80% = an honest range. |

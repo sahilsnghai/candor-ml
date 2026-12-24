@@ -146,7 +146,7 @@ From the independent review in [reviews/REVIEW-2026-12-14.md](reviews/REVIEW-202
 **Done when:** with strongly correlated rows per group, the group range is wider than the row range.
 **Test:** `tests/test_checks_review.py::test_group_bootstrap_is_wider`, `tests/test_pipeline.py::test_group_split_keeps_group_out_of_features` (slow: method recorded)
 
-### ML-5 · Medium · Open
+### ML-5 · Medium · Fixed
 **Problem:** [#12] The reported MASE pools one scale over all series; AutoGluon's MASE (used to pick the winner) scales each series by its own seasonal error, so the two numbers differ.
 **Proof:** `forecasting.py:447-449`.
 **Fix plan:** Per-series MASE (mean over series of MAE / that series' in-sample seasonal-naive error), same as AutoGluon; HELP 7.3 explains it.

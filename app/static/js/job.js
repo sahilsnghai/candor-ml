@@ -186,7 +186,7 @@ function scoreExplain(task, key, v, posLabel) {
     rmse: `Typical miss, counting big misses more: ${fmt(v)}.`,
     r2: `Explains ${P(Math.max(v, 0))} of the ups and downs.`,
     mape: `Off by about ${P(v)} of the true value on average.`,
-    mase: v < 1 ? `${P(1 - v)} smaller misses than “repeat the last season” would make in the training history.` : `Not better than simply repeating the last season (1.0).`,
+    mase: v < 1 ? `On average per series, ${P(1 - v)} smaller misses than “repeat the value from one season earlier” made in that series' own history.` : `Not better than repeating the value from one season earlier did in the history (1.0).`,
     coverage: `${P(v)} of the real values fell inside the 80% range (close to 80% = honest range).`,
   };
   return map[key] || "";
