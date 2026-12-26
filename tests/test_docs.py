@@ -39,3 +39,23 @@ def test_help_yaml_examples_are_valid(line, block):
 def test_example_files_are_valid(path):
     p = merge(BASE, yaml.safe_load((ROOT / "examples" / path).read_text()))
     assert config_errors(p) == []
+
+
+def test_store_sales_example_matches_results():
+    """DOC-1: the published Store Sales results (README, HELP 12.5) come from the settings in the examples."""
+    import re
+    import yaml
+    from forecasting import MODELS
+    plain, joined = (yaml.safe_load((ROOT / f"examples/{n}.yaml").read_text())["forecast"]
+                     for n in ("store_sales", "store_sales_joined"))
+    same = lambda f: {k: v for k, v in f.items() if k != "covariates"}   # noqa: E731
+    assert same(plain) == same(joined), "the two Store Sales examples should differ only in the joined columns"
+    help_text = (ROOT / "docs/HELP.md").read_text()
+    published = re.search(r"\*\*Our results\*\* \((\d+) models: ([^;]+);", help_text)
+    assert int(published.group(1)) == len(plain["models"])
+    assert "5 models" in (ROOT / "README.md").read_text().split("**Store Sales results**")[1][:120]
+    names = {"seasonal naive": "seasonal_naive", "ETS": "ets", "LightGBM": "lightgbm",
+             "Chronos-Bolt small": "chronos_bolt_small", "TimesFM 3": "timesfm3"}
+    assert [names[n.strip()] for n in published.group(2).split(",")] == plain["models"]
+    assert all(m in MODELS for m in plain["models"])
+

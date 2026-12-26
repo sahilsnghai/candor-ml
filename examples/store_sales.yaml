@@ -21,7 +21,6 @@ forecast:
   covariates: [onpromotion]           # number of items on promotion: known in advance
   aggregate: sum
   metric: RMSLE                       # the competition's score
-  models: [seasonal_naive, auto_ets, lightgbm, per_step_lightgbm, tide, chronos_bolt_small, timesfm3]
-  backtest_windows: 1
-  ensemble: true
-  time_limit: 90                      # minutes for the whole race (CPU)
+  models: [seasonal_naive, ets, lightgbm, chronos_bolt_small, timesfm3]   # the published 5-model setup
+  backtest_windows: 2
+  ensemble: true                      # about 11 minutes on a laptop CPU (README "Store Sales results")
