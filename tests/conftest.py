@@ -37,15 +37,15 @@ def churn_df():
     return churn_like()
 
 
-def run_pipeline(run_dir: Path, csv: Path, overrides: dict) -> dict:
-    """Runs ingest -> train -> evaluate exactly like the API does, in its own folder."""
+def run_pipeline(run_dir: Path, csv: Path, overrides: dict, env: dict = None) -> dict:
+    """Runs ingest -> train -> evaluate exactly like the API does, in its own folder. env: extra variables."""
     params = yaml.safe_load((ROOT / "params.yaml").read_text())
     for section, values in overrides.items():
         params.setdefault(section, {}).update(values)
     params["data"]["raw_path"] = str(csv)
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "params.yaml").write_text(yaml.safe_dump(params))
-    env = {"PIPELINE_RUN_DIR": str(run_dir), "PYTHONWARNINGS": "ignore", "PATH": "/usr/bin:/bin"}
+    env = {"PIPELINE_RUN_DIR": str(run_dir), "PYTHONWARNINGS": "ignore", "PATH": "/usr/bin:/bin", **(env or {})}
     for stage in ("ingest", "train", "evaluate"):
         res = subprocess.run([sys.executable, str(ROOT / "src" / f"{stage}.py")], cwd=run_dir, env=env,
                              capture_output=True, text=True)

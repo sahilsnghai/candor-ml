@@ -165,3 +165,84 @@ def test_mase_is_per_series():
     assert per_series_mase(actual, pred, history, season=1) == pytest.approx(0.75)
     history["C"], actual["C"], pred["C"] = np.array([7, 7, 7.0]), np.array([7, 7.0]), np.array([8, 8.0])
     assert per_series_mase(actual, pred, history, season=1) == pytest.approx(0.75)   # constant series: undefined, skipped
+
+
+# ---------------------------------------------------------------- PRIV-1: no internet when the weights are here
+def fake_hf_cache(root, repo):
+    folder = root / f"models--{repo.replace('/', '--')}"
+    (folder / "refs").mkdir(parents=True)
+    (folder / "refs/main").write_text("abc123")
+    (folder / "snapshots/abc123").mkdir(parents=True)
+    (folder / "snapshots/abc123/config.json").write_text("{}")
+
+
+def test_every_pretrained_model_names_its_weights():
+    from forecasting import MODELS, WEIGHTS, weights_needed
+    pretrained = {k for k, (cls, kw, _) in MODELS.items() if "model_path" in kw or cls == "TimesFM3"}
+    assert pretrained == set(WEIGHTS)
+    assert weights_needed(["ets", "chronos_bolt_tiny", "timesfm3", "chronos_bolt_tiny"]) == [
+        "autogluon/chronos-bolt-tiny", "google/timesfm-3.0-pytorch"]
+
+
+def test_offline_only_when_every_needed_model_is_cached(tmp_path, monkeypatch):
+    from forecasting import use_cached_weights
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    fake_hf_cache(tmp_path, "autogluon/chronos-bolt-tiny")
+    assert use_cached_weights(["chronos_bolt_tiny", "toto2"]) == ["Datadog/Toto-2.0-313m"]
+    assert "HF_HUB_OFFLINE" not in __import__("os").environ      # it must download Toto 2 once
+    assert use_cached_weights(["ets", "chronos_bolt_tiny"]) == []
+    assert __import__("os").environ["HF_HUB_OFFLINE"] == "1"
+
+
+@pytest.mark.slow
+def test_offline_when_weights_cached(tmp_path):
+    """With the weights downloaded, a forecast run (all three stages) sends 0 requests to huggingface.co.
+    HF_ENDPOINT points the libraries at a local stand-in that counts every request."""
+    pytest.importorskip("autogluon.timeseries")
+    import http.server
+    import threading
+    from forecasting import hf_cached
+    if not hf_cached("autogluon/chronos-bolt-tiny"):
+        pytest.skip("Chronos-Bolt tiny is not downloaded (python scripts/download_models.py chronos_bolt_tiny)")
+    seen = []
+
+    class Hub(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.path)
+            self.send_response(503)
+            self.end_headers()
+        do_HEAD = do_GET
+
+        def log_message(self, *a):
+            pass
+    hub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Hub)
+    threading.Thread(target=hub.serve_forever, daemon=True).start()
+    csv = tmp_path / "shops.csv"
+    shops().to_csv(csv, index=False)
+    try:
+        run_pipeline(tmp_path / "run", csv, {
+            "base": {"task": "forecast"}, "data": {"target": "sales"},
+            "forecast": {"time_column": "date", "id_column": "shop", "horizon": 7, "covariates": [],
+                         "models": ["seasonal_naive", "chronos_bolt_tiny"], "backtest_windows": 1}},
+            env={"HF_ENDPOINT": f"http://127.0.0.1:{hub.server_port}"})
+    finally:
+        hub.shutdown()
+    assert seen == [], f"{len(seen)} requests to the model hub, e.g. {seen[:3]}"
+
+
+def test_download_script_lists_what_it_would_download(tmp_path):
+    """scripts/download_models.py is the one explicit download step (PRIV-1): by default the pretrained models
+    in params.yaml, or the ids given; --dry-run only says what and whether it is already downloaded."""
+    env = {"PATH": "/usr/bin:/bin", "HF_HUB_CACHE": str(tmp_path)}
+    fake_hf_cache(tmp_path, "google/timesfm-3.0-pytorch")
+    run = lambda *a: subprocess.run([sys.executable, str(ROOT / "scripts/download_models.py"), *a],  # noqa: E731
+                                    env=env, capture_output=True, text=True)
+    r = run("--dry-run")
+    assert r.returncode == 0, r.stderr
+    assert "autogluon/chronos-bolt-small: will download" in r.stdout
+    assert "google/timesfm-3.0-pytorch: already downloaded" in r.stdout
+    r = run("--dry-run", "toto2", "ets")
+    assert "Datadog/Toto-2.0-313m" in r.stdout and "chronos" not in r.stdout
+    r = run("--dry-run", "nope")
+    assert r.returncode == 2 and "unknown model" in r.stderr and "toto2" in r.stderr

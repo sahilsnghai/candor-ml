@@ -31,7 +31,9 @@ The tool does this for you:
 5. It gives the winner the **final exam** and tells you, in plain words, how good it is.
 6. You can then **use the model** on new rows, see **why** it predicted something, and watch how it does in **real life**.
 
-Everything runs on your own computer. Your data is never sent to the internet. (Some forecasting models download their "brain" once from the internet. They download; they do not upload your data.)
+Everything runs on your own computer. Your data is never sent to the internet.
+
+**What is downloaded, and when.** Only the pretrained forecasting models (Chronos, Toto, TimesFM) need the internet, to download their "brain" (the model weights) from huggingface.co the first time you use one: Chronos-Bolt small is about 200 MB, TimesFM 3 about 1.3 GB. Nothing is uploaded. After that, a run that only uses downloaded models makes no network calls at all. To download ahead of time (for example before going offline), run `python scripts/download_models.py` (the models in `params.yaml`), or name them: `python scripts/download_models.py timesfm3`. The weights are saved in `model_cache_dir` from `configuration.json` (default: Hugging Face's own folder). Classification, regression and the other forecasting models never use the internet.
 
 **What it is not:** it does not collect or join data for you. It needs **one clean table** with the answer column. Deciding *what* to predict (for example, "a customer has left if they did not buy for 90 days") is your job. This part is often the hardest and most important.
 

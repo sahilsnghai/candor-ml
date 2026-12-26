@@ -860,7 +860,7 @@ forecast:
 | Many zeros (intermittent demand) | `croston`, `adida`, `imapa` | Spare parts, rare products |
 | Machine learning across series | `lightgbm`, `direct_lightgbm`, `per_step_lightgbm` | Learn from all series together; use covariates |
 | Neural networks trained on your data | `deepar`, `tft`, `patchtst`, `tide`, `dlinear`, `feedforward`, `wavenet` | Need many / long series; slower |
-| Zero-shot foundation models (no training) | `chronos_bolt_tiny/small/base`, `chronos2_small`, `chronos2` (Amazon), `toto2_small`, `toto2` (Datadog), `timesfm3` (Google) | Pre-trained on billions of time points; download once from Hugging Face (Chronos-Bolt small ~200 MB, TimesFM 3 ~1.3 GB), then run offline. Your data is never sent anywhere |
+| Zero-shot foundation models (no training) | `chronos_bolt_tiny/small/base`, `chronos2_small`, `chronos2` (Amazon), `toto2_small`, `toto2` (Datadog), `timesfm3` (Google) | Pre-trained on billions of time points; download once from Hugging Face (Chronos-Bolt small ~200 MB, TimesFM 3 ~1.3 GB; ahead of time: `python scripts/download_models.py`), then runs make no network calls. Your data is never sent anywhere |
 
 **TimesFM 3** (Google, 330M parameters, `google/timesfm-3.0-pytorch`) is not part of AutoGluon. `src/forecast_models.py` wraps it as an AutoGluon model, so it races and joins teams like the others. It uses `covariates` natively ("past-future covariates") and gives 9 quantiles, from which the 80% range is taken.
 

@@ -18,6 +18,7 @@ Needs the optional extra:  uv sync --extra timeseries
 import json
 import os
 import shutil
+from pathlib import Path
 import time
 
 import numpy as np
@@ -68,6 +69,13 @@ MODELS = {
     "chronos2_small": ("Chronos2", {"model_path": "autogluon/chronos-2-small"}, "Chronos-2 small (zero-shot)"),
     "chronos2": ("Chronos2", {"model_path": "autogluon/chronos-2"}, "Chronos-2 (zero-shot)"),
     "timesfm3": ("TimesFM3", {}, "TimesFM 3 (Google, zero-shot)"),
+}
+# Hugging Face repos of the pretrained (zero-shot) models: downloaded once, then read from the local cache
+WEIGHTS = {
+    "toto2_small": "Datadog/Toto-2.0-22m", "toto2": "Datadog/Toto-2.0-313m",
+    "chronos_bolt_tiny": "autogluon/chronos-bolt-tiny", "chronos_bolt_small": "autogluon/chronos-bolt-small",
+    "chronos_bolt_base": "autogluon/chronos-bolt-base", "chronos2_small": "autogluon/chronos-2-small",
+    "chronos2": "autogluon/chronos-2", "timesfm3": "google/timesfm-3.0-pytorch",
 }
 METRICS = ("MASE", "MAE", "RMSE", "RMSLE", "MAPE", "WQL")
 AGGREGATES = ("mean", "sum", "last")
@@ -147,7 +155,54 @@ def not_known_error(bad: list) -> str:
                             verb="comes" if one else "come")
 
 
-def _ag():
+def apply_model_cache_dir():
+    """model_cache_dir in configuration.json -> HF_HOME, for CLI runs and scripts too (the server sets it already)."""
+    try:
+        import settings
+        folder = settings.load()["model_cache_dir"]
+    except Exception:   # a settings problem is reported by the server / settings tools, not by a forecast run
+        folder = None
+    if folder:
+        os.environ.setdefault("HF_HOME", str(folder))
+
+
+def hf_cache_dir() -> Path:
+    """Where huggingface_hub keeps downloads (same rules as the library, without importing it: importing it
+    fixes its offline setting for the whole process)."""
+    if os.environ.get("HF_HUB_CACHE"):
+        return Path(os.environ["HF_HUB_CACHE"]).expanduser()
+    home = os.environ.get("HF_HOME") or Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "huggingface"
+    return Path(home).expanduser() / "hub"
+
+
+def hf_cached(repo: str) -> bool:
+    folder = hf_cache_dir() / f"models--{repo.replace('/', '--')}"
+    ref = folder / "refs/main"
+    snap = folder / "snapshots" / ref.read_text().strip() if ref.exists() else None
+    return bool(snap and snap.is_dir() and any(snap.iterdir()))
+
+
+def weights_needed(model_ids: list) -> list:
+    return list(dict.fromkeys(WEIGHTS[m] for m in model_ids if m in WEIGHTS))
+
+
+def use_cached_weights(model_ids: list) -> list:
+    """PRIV-1: when every pretrained model this run needs is already downloaded, switch the Hugging Face
+    libraries to offline mode, so the run makes no network calls at all. Returns the repos still missing
+    (those are downloaded once, from huggingface.co). Must run before AutoGluon is imported."""
+    apply_model_cache_dir()
+    missing = [r for r in weights_needed(model_ids) if not hf_cached(r)]
+    if not missing:
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    return missing
+
+
+def _ag(p: dict = None):
+    """Imports AutoGluon. p: the run's settings, so the stage can go offline first (stages pass it on first use)."""
+    missing = use_cached_weights(list(p["forecast"].get("models") or [])) if p else []
+    if missing:
+        print(f"Downloading model weights once from huggingface.co: {missing}. Later runs use the saved copy and "
+              "need no internet. To download ahead of time: python scripts/download_models.py", flush=True)
     try:
         import autogluon.timeseries as ag
         return ag
@@ -404,7 +459,7 @@ def friendly(ag_name: str) -> str:
 
 def train(p: dict):
     t0 = time.time()
-    ag = _ag()
+    ag = _ag(p)
     target, time_col, id_col, covs = _cols(p)
     f = p["forecast"]
     metric = f.get("metric", "MASE")
@@ -496,7 +551,7 @@ def scores(actual: np.ndarray, pred: np.ndarray, low: np.ndarray, high: np.ndarr
 
 
 def evaluate(p: dict):
-    ag = _ag()
+    ag = _ag(p)
     target, _, _, covs = _cols(p)
     progress(90, "Final exam: forecasting the held-out steps")
     start_exam_log()
@@ -596,7 +651,7 @@ def predict_future(p: dict, schema: dict, df: pd.DataFrame) -> pd.DataFrame:
     date with an empty target and the known future values (e.g. planned price). Returns one row per series
     per future step: series, timestamp, prediction, low (10%), high (90%).
     """
-    ag = _ag()
+    ag = _ag(p)
     target, covs, freq, h = schema["target"], schema["covariates"], schema["freq"], schema["horizon"]
     notes = []
     if schema.get("joins"):
