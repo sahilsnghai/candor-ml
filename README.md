@@ -11,6 +11,14 @@ You do not write any ML code. You choose:
 
 The pipeline then does everything else: splitting, preprocessing, comparing models, tuning, testing, saving and versioning.
 
+## Why I built this
+
+I'm a software engineer, not a data scientist. Over the years I've tried many times to really learn machine learning: the courses, the books, the notebooks. Every time, it sort of made sense while I was doing it. Then a few months later most of it was gone. My day job doesn't involve ML, so I never got the regular hands-on practice that makes things stick.
+
+So I built the tool I wished I'd had. If you understand the basic ideas (what a train/test split is, why overfitting is bad, roughly what a model does), you can use this to build real models, see what each step actually does, and learn as you go. It explains its choices in plain English and tells you honestly when a model isn't good enough, instead of handing you a number and leaving you to figure out whether to trust it.
+
+I know this might look like a step backwards. Everyone's talking about AI taking our jobs, and here I am building a tool that walks you through model building one step at a time. But that's the point. This is for people who still want to understand how it works: how a model actually gets built, what happens at each stage, and what the whole ML process looks like from above.
+
 ---
 
 ## Table of contents
