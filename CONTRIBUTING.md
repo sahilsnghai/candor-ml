@@ -8,6 +8,8 @@ issue: see [SECURITY.md](SECURITY.md).
 
 ## Set up (5 minutes)
 
+On a Mac, first run `brew install libomp` once (LightGBM needs it).
+
 ```bash
 git clone https://github.com/sahilsnghai/candor-ml.git && cd candor-ml
 uv sync                                    # Python 3.11 + the pinned PyCaret stack + test tools

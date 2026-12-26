@@ -28,6 +28,9 @@ jobs:
         with:
           python-version: "3.11"
           enable-cache: true
+      - name: OpenMP for LightGBM (macOS doesn't include it)
+        if: runner.os == 'macOS'
+        run: brew install libomp
       - name: Install
         run: uv sync --locked
       - name: Lint

@@ -82,6 +82,8 @@ Read this once. Every later part uses these words.
 
 ### 3.1 Start
 
+On a Mac, first run `brew install libomp` once (a library LightGBM needs; get Homebrew from https://brew.sh).
+
 ```bash
 git clone https://github.com/sahilsnghai/candor-ml.git && cd candor-ml   # get the code (once)
 uv sync                                   # install (once)

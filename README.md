@@ -47,7 +47,8 @@ I know this might look like a step backwards. Everyone's talking about AI taking
 
 ### With uv
 
-Needs [uv](https://docs.astral.sh/uv/getting-started/installation/) (it installs Python 3.11 for you).
+Needs [uv](https://docs.astral.sh/uv/getting-started/installation/) (it installs Python 3.11 for you). On a Mac, also
+run `brew install libomp` once (LightGBM needs it; get Homebrew from [brew.sh](https://brew.sh)).
 
 ```bash
 git clone https://github.com/sahilsnghai/candor-ml.git
