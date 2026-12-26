@@ -42,7 +42,7 @@ def test_example_files_are_valid(path):
 
 
 def test_store_sales_example_matches_results():
-    """DOC-1: the published Store Sales results (README, HELP 12.5) come from the settings in the examples."""
+    """DOC-1: the published Store Sales results (REFERENCE, HELP 12.5) come from the settings in the examples."""
     import re
     import yaml
     from forecasting import MODELS
@@ -53,7 +53,7 @@ def test_store_sales_example_matches_results():
     help_text = (ROOT / "docs/HELP.md").read_text()
     published = re.search(r"\*\*Our results\*\* \((\d+) models: ([^;]+);", help_text)
     assert int(published.group(1)) == len(plain["models"])
-    assert "5 models" in (ROOT / "README.md").read_text().split("**Store Sales results**")[1][:120]
+    assert "5 models" in (ROOT / "docs/REFERENCE.md").read_text().split("**Store Sales results**")[1][:120]
     names = {"seasonal naive": "seasonal_naive", "ETS": "ets", "LightGBM": "lightgbm",
              "Chronos-Bolt small": "chronos_bolt_small", "TimesFM 3": "timesfm3"}
     assert [names[n.strip()] for n in published.group(2).split(",")] == plain["models"]
@@ -61,12 +61,41 @@ def test_store_sales_example_matches_results():
 
 
 def test_example_files_named_in_the_docs_exist():
-    """DOC-2: README and HELP only point at example files that are really in the repo."""
+    """DOC-2: README, HELP and REFERENCE only point at example files that are really in the repo."""
     named = set()
-    for doc in ("README.md", "docs/HELP.md"):
+    for doc in ("README.md", "docs/HELP.md", "docs/REFERENCE.md"):
         named |= set(re.findall(r"examples/[\w./*-]+", (ROOT / doc).read_text()))
     missing = [n.rstrip(".") for n in sorted(named) if not list(ROOT.glob(n.rstrip(".")))]
     assert missing == [], f"the docs name files that don't exist: {missing}"
+
+
+PUBLIC_DOCS = ["README.md", "CONTRIBUTING.md", "SECURITY.md", "docs/HELP.md", "docs/REFERENCE.md",
+               "docs/LIMITATIONS.md", "docs/ROADMAP.md", "docs/THIRD_PARTY.md", "docs/CHANGELOG.md", "docs/README.md"]
+
+
+def slug(heading: str) -> str:
+    """GitHub's anchor for a heading: lower case, punctuation removed, spaces to dashes."""
+    return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+
+
+@pytest.mark.parametrize("doc", PUBLIC_DOCS)
+def test_links_in_public_docs_resolve(doc):
+    """Every relative link (and #section) in the published docs points at something that exists."""
+    path = ROOT / doc
+    text = re.sub(r"```.*?```", "", path.read_text(), flags=re.S)       # code blocks aren't links
+    broken = []
+    for target in re.findall(r"\]\(([^)\s]+)\)", text):
+        if re.match(r"[a-z]+:", target):                                   # http(s), mailto
+            continue
+        file, _, anchor = target.partition("#")
+        dest = (path.parent / file).resolve() if file else path
+        if not dest.exists():
+            broken.append(target)
+        elif anchor and dest.suffix == ".md":
+            heads = {slug(h) for h in re.findall(r"^#+ (.+)$", dest.read_text(), flags=re.M)}
+            if anchor not in heads:
+                broken.append(target)
+    assert broken == [], f"{doc}: broken links {broken}"
 
 
 def test_dvc_can_write_its_lock_file():
