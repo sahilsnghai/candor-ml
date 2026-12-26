@@ -38,6 +38,7 @@ from fastapi import Body, FastAPI, File, HTTPException, Query, Request, UploadFi
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.jobstore import JobStore, worker_alive
@@ -348,7 +349,8 @@ async def upload_dataset(request: Request, file: UploadFile = File(..., descript
         size = await save_upload(file, path)
         if not size:
             raise HTTPException(400, "the file is empty: it needs a header row (column names) and at least one row")
-        meta = dataset_from_file(path, file.filename, size, user_of(request)["name"])
+        # reading and profiling a big file takes seconds: do it in a worker thread so the server keeps answering (REL-2)
+        meta = await run_in_threadpool(dataset_from_file, path, file.filename, size, user_of(request)["name"])
         write_json(folder / "meta.json", meta)
     except HTTPException:
         shutil.rmtree(folder, ignore_errors=True)
@@ -1151,15 +1153,16 @@ async def predict(job_id: str, file: UploadFile = File(...),
     inp, out = pred_dir / f"{pid}_input.csv", pred_dir / f"{pid}_predictions.csv"
     await save_upload(file, inp)
     env = {**os.environ, "PIPELINE_RUN_DIR": str(run), "PYTHONWARNINGS": "ignore"}
-    res = subprocess.run([sys.executable, str(CODE_ROOT / "src/predict.py"), "--input", str(inp),
-                          "--output", str(out)] + (["--explain"] if explain else []),
-                         cwd=run, env=env, capture_output=True, text=True)
+    # predict.py loads the model (seconds): wait for it in a worker thread so the server keeps answering (REL-2)
+    res = await run_in_threadpool(subprocess.run, [sys.executable, str(CODE_ROOT / "src/predict.py"), "--input",
+                                                   str(inp), "--output", str(out)] + (["--explain"] if explain else []),
+                                  cwd=run, env=env, capture_output=True, text=True)
     if res.returncode != 0:
         msg = (res.stderr or res.stdout).strip().splitlines()[-1]
         raise HTTPException(400, f"prediction failed: {msg.removeprefix('ERROR: ')}")
     if format == "csv":
         return FileResponse(out, filename="predictions.csv", media_type="text/csv")
-    df = pd.read_csv(out)
+    df = await run_in_threadpool(pd.read_csv, out)
     # predict.py prints column notes and drift warnings as "note: ..." lines
     notes = [ln.removeprefix("note: ") for ln in res.stdout.splitlines() if ln.startswith("note: ")]
     method = next((ln.split(": ", 1)[1] for ln in res.stdout.splitlines() if ln.startswith("reason_method: ")), None)

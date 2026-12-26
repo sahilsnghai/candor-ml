@@ -4,6 +4,7 @@ import io
 import json
 import os
 import time
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -266,3 +267,54 @@ def test_unique_numbers_are_not_ids(make_client):
     assert not cols["area_sqft"]["looks_like_id"] and not cols["price"]["looks_like_id"]
     assert cols["customer_id"]["looks_like_id"] and cols["code"]["looks_like_id"]
     assert not cols["rooms"]["looks_like_id"]
+
+
+def test_health_responsive_during_upload(make_client, monkeypatch):
+    """REL-2: reading a big CSV must not freeze the server; other requests keep being answered meanwhile."""
+    import threading
+    import app.main as m
+    c = make_client()
+    real = m.dataset_from_file
+
+    def slow(*a, **kw):                         # stands in for parsing a very large file
+        time.sleep(1.5)
+        return real(*a, **kw)
+    monkeypatch.setattr(m, "dataset_from_file", slow)
+    with c:                                     # one shared event loop, as in the real server
+        t = threading.Thread(target=lambda: upload(c, churn_like(50)))
+        t.start()
+        time.sleep(0.3)                         # the upload is now being parsed
+        t0 = time.time()
+        assert c.get("/api/health").status_code == 200
+        waited = time.time() - t0
+        t.join()
+    assert waited < 0.5, f"/api/health waited {waited:.2f} s for the upload"
+
+
+def test_health_responsive_during_file_prediction(make_client, monkeypatch, tmp_path):
+    """REL-2: predicting a file runs predict.py (it loads the model: seconds); other requests are answered meanwhile."""
+    import subprocess
+    import threading
+    import app.main as m
+    c = make_client()
+    fake_run(tmp_path / "storage", "job_p", "ds_1", cv=0.6, test_f1=0.6, locked=False)
+    (tmp_path / "storage/runs/job_p/models").mkdir()
+    (tmp_path / "storage/runs/job_p/models/model.pkl").write_bytes(b"")
+
+    def slow_predict(cmd, **kw):                # stands in for predict.py loading a model
+        time.sleep(1.5)
+        Path(cmd[cmd.index("--output") + 1]).write_text("prediction_label\nyes\n")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(m.subprocess, "run", slow_predict)
+    with c:
+        answer = {}
+        t = threading.Thread(target=lambda: answer.setdefault(
+            "r", c.post("/api/jobs/job_p/predict", files={"file": ("x.csv", b"a\n1\n")})))
+        t.start()
+        time.sleep(0.3)
+        t0 = time.time()
+        assert c.get("/api/health").status_code == 200
+        waited = time.time() - t0
+        t.join()
+    assert answer["r"].status_code == 200 and answer["r"].json()["rows"] == 1, answer["r"].text
+    assert waited < 0.5, f"/api/health waited {waited:.2f} s for the prediction"
