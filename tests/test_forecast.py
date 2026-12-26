@@ -235,14 +235,33 @@ def test_download_script_lists_what_it_would_download(tmp_path):
     """scripts/download_models.py is the one explicit download step (PRIV-1): by default the pretrained models
     in params.yaml, or the ids given; --dry-run only says what and whether it is already downloaded."""
     env = {"PATH": "/usr/bin:/bin", "HF_HUB_CACHE": str(tmp_path)}
-    fake_hf_cache(tmp_path, "google/timesfm-3.0-pytorch")
+    fake_hf_cache(tmp_path, "autogluon/chronos-bolt-small")
     run = lambda *a: subprocess.run([sys.executable, str(ROOT / "scripts/download_models.py"), *a],  # noqa: E731
                                     env=env, capture_output=True, text=True)
     r = run("--dry-run")
     assert r.returncode == 0, r.stderr
-    assert "autogluon/chronos-bolt-small: will download" in r.stdout
-    assert "google/timesfm-3.0-pytorch: already downloaded" in r.stdout
+    assert "autogluon/chronos-bolt-small: already downloaded" in r.stdout and "timesfm" not in r.stdout
+    r = run("--dry-run", "timesfm3")
+    assert "google/timesfm-3.0-pytorch: will download" in r.stdout and "non-commercial" in r.stdout   # LIC-1
     r = run("--dry-run", "toto2", "ets")
     assert "Datadog/Toto-2.0-313m" in r.stdout and "chronos" not in r.stdout
     r = run("--dry-run", "nope")
     assert r.returncode == 2 and "unknown model" in r.stderr and "toto2" in r.stderr
+
+
+# ---------------------------------------------------------------- LIC-1: TimesFM 3 weights are non-commercial
+def test_non_commercial_model_is_opt_in_and_flagged():
+    """TimesFM 3's weights may only be used for non-commercial, non-production work (Google's license), so it is
+    never chosen for you: not in the defaults or presets, labelled in the picker, and warned about in the run."""
+    from app import options
+    assert "timesfm3" not in BASE["forecast"]["models"]
+    form = {f["key"]: f for s in options.all_options()["sections"] for f in s["fields"]}   # as the UI gets it
+    assert "timesfm3" not in form["forecast.models"]["default"]
+    for preset in options.PRESETS:
+        assert "timesfm3" not in (preset["values"].get("forecast.models") or {}).get("forecast", [])
+    label = next(m for m in options.FORECAST_MODELS if m["value"] == "timesfm3")
+    assert "non-commercial" in (label["label"] + label["help"]).lower()
+    from forecasting import license_notes
+    assert license_notes(["ets", "chronos_bolt_small"]) == []
+    note = " ".join(license_notes(["ets", "timesfm3"]))
+    assert "non-commercial" in note and "huggingface.co/google/timesfm-3.0-pytorch" in note

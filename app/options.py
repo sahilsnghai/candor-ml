@@ -274,9 +274,11 @@ FORECAST_MODELS = [
      "help": "Newer zero-shot model that also uses covariates and related series."},
     {"value": "chronos2", "label": "Chronos-2 (Amazon)", "speed": "slow",
      "help": "Largest Chronos-2; best with a GPU."},
-    {"value": "timesfm3", "label": "TimesFM 3 (Google)", "speed": "medium",
+    {"value": "timesfm3", "label": "TimesFM 3 (Google) - non-commercial use only", "speed": "medium",
      "help": "Zero-shot foundation model, 330M parameters, uses covariates natively. Top of the public "
-             "benchmarks in 2026. ~1.3 GB download."},
+             "benchmarks in 2026. ~1.3 GB download. Its weights are licensed by Google for non-commercial, "
+             "non-production use only (testing, research, learning): don't use it for paid work or a live "
+             "system. Not chosen unless you tick it."},
 ]
 
 # ---------------------------------------------------------------- form
@@ -655,9 +657,10 @@ SECTIONS = [
                          {"value": "W", "label": "Every week"}, {"value": "MS", "label": "Every month"},
                          {"value": "QS", "label": "Every quarter"}, {"value": "YS", "label": "Every year"}]},
             {"key": "forecast.models", "type": "multiselect", "label": "Models to race",
-             "default": ["seasonal_naive", "ets", "lightgbm", "chronos_bolt_small", "timesfm3"],
+             "default": ["seasonal_naive", "ets", "lightgbm", "chronos_bolt_small"],
              "help": "Keep 'Repeat the last season' as a yardstick. Foundation models download once (Chronos-Bolt "
-                     "small ~200 MB, TimesFM 3 ~1.3 GB) and then run offline.",
+                     "small ~200 MB, TimesFM 3 ~1.3 GB) and then run offline. TimesFM 3 is for non-commercial "
+                     "use only.",
              "choices": FORECAST_MODELS},
             {"key": "forecast.metric", "type": "select", "label": "Score that picks the winner", "default": "MASE",
              "choices": METRICS["forecast"],
@@ -697,8 +700,7 @@ PRESETS = [
      "values": {"compare.models": {"classification": ["lr", "dt", "rf", "et", "lightgbm"],
                                    "regression": ["lr", "ridge", "lasso", "rf", "et", "lightgbm"]},
                 "compare.fold": 5, "tune.enabled": True, "tune.n_iter": 20, "ensemble.method": "none",
-                "forecast.models": {"forecast": ["seasonal_naive", "ets", "lightgbm", "chronos_bolt_small",
-                                                 "timesfm3"]},
+                "forecast.models": {"forecast": ["seasonal_naive", "ets", "lightgbm", "chronos_bolt_small"]},
                 "forecast.backtest_windows": 2}},
     {"key": "best", "label": "Best accuracy (slow)",
      "help": "More models, more tuning, and a stacked team of the top 3.",
@@ -708,7 +710,7 @@ PRESETS = [
                 "ensemble.method": "stack", "ensemble.top_n": 3,
                 "forecast.models": {"forecast": ["seasonal_naive", "ets", "dynamic_theta", "lightgbm",
                                                  "direct_lightgbm", "tide", "patchtst", "chronos_bolt_base",
-                                                 "chronos2_small", "toto2_small", "timesfm3"]},
+                                                 "chronos2_small", "toto2_small"]},
                 "forecast.backtest_windows": 3}},
 ]
 

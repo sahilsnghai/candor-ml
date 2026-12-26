@@ -112,7 +112,7 @@ forecast:                             # only used when base.task: forecast (READ
                                       #   per combination (e.g. [store_nbr, family]); null = one series
   horizon: 14                         # how many steps ahead to forecast (days if the data is daily)
   freq: null                          # D daily | W weekly | MS monthly | h hourly ... null = detect
-  models: [seasonal_naive, ets, lightgbm, chronos_bolt_small, timesfm3]
+  models: [seasonal_naive, ets, lightgbm, chronos_bolt_small]   # timesfm3: non-commercial use only (see docs/THIRD_PARTY.md)
   metric: MASE                        # MASE | MAE | RMSE | RMSLE | MAPE | WQL - picks the winner on backtests
   covariates: []                      # number columns known in advance (planned price, holiday 0/1)
   aggregate: mean                     # mean | sum | last - when several rows share a series and time step

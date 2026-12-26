@@ -77,6 +77,13 @@ WEIGHTS = {
     "chronos_bolt_base": "autogluon/chronos-bolt-base", "chronos2_small": "autogluon/chronos-2-small",
     "chronos2": "autogluon/chronos-2", "timesfm3": "google/timesfm-3.0-pytorch",
 }
+# Models whose weights may not be used for every purpose (LIC-1). Never in the defaults; a run that uses one
+# says so with the results. Licenses checked at the source: docs/THIRD_PARTY.md
+RESTRICTED = {
+    "timesfm3": "TimesFM 3's weights are licensed by Google for non-commercial, non-production use only "
+                "(testing, research, learning). Don't use this model's forecasts for paid work or a live system. "
+                "License: https://huggingface.co/google/timesfm-3.0-pytorch/blob/main/LICENSE",
+}
 METRICS = ("MASE", "MAE", "RMSE", "RMSLE", "MAPE", "WQL")
 AGGREGATES = ("mean", "sum", "last")
 
@@ -180,6 +187,10 @@ def hf_cached(repo: str) -> bool:
     ref = folder / "refs/main"
     snap = folder / "snapshots" / ref.read_text().strip() if ref.exists() else None
     return bool(snap and snap.is_dir() and any(snap.iterdir()))
+
+
+def license_notes(model_ids: list) -> list:
+    return [RESTRICTED[m] for m in dict.fromkeys(model_ids) if m in RESTRICTED]
 
 
 def weights_needed(model_ids: list) -> list:
@@ -472,6 +483,9 @@ def train(p: dict):
     summary["train_rows"] = int(len(train_df))
     models = list(f["models"])
     summary["notes"] += hyperparameters_note(models)   # e.g. ets + auto_ets: the same model, raced once
+    for note in license_notes(models):                  # LIC-1: training-side information, visible while locked
+        summary["warnings"].append(note)
+        print(f"  LICENSE: {note}", flush=True)
     progress(10, f"Racing {len(models)} forecasting models on backtests")
     print(f"\n=== FORECAST: {len(models)} models, horizon {checks['horizon']}, {train_df.num_items} series ===",
           flush=True)

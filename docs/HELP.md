@@ -431,6 +431,9 @@ data:
 | Neural networks trained on your data | `deepar`, `tft`, `patchtst`, `tide`, `dlinear`, `feedforward`, `wavenet` | Deep learning across all series | Many long series; with a GPU |
 | Zero-shot foundation models | `chronos_bolt_tiny/small/base`, `chronos2_small`, `chronos2` (Amazon), `toto2_small`, `toto2` (Datadog), `timesfm3` (Google) | Pre-trained on billions of time points; they read your history and forecast, no training | Short or few series, or a strong fast baseline. TimesFM 3 and Chronos-2 also use covariates. |
 
+**TimesFM 3 is for non-commercial use only**: Google licenses its weights for testing, research and learning, not for paid work or a live system (see [THIRD_PARTY.md](THIRD_PARTY.md)). It is never chosen unless you pick it.
+
+
 The race keeps the best one, or a **weighted team** of the best (often the winner).
 
 Note: `auto_ets` is accepted in old settings files but is the same model as `ets` (AutoGluon's ETS already picks the best form), so it is raced only once.

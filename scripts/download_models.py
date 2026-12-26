@@ -19,7 +19,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from forecasting import WEIGHTS, apply_model_cache_dir, hf_cached, weights_needed  # noqa: E402
+from forecasting import WEIGHTS, apply_model_cache_dir, hf_cached, license_notes, weights_needed  # noqa: E402
 
 apply_model_cache_dir()   # model_cache_dir in configuration.json, as the server uses
 
@@ -41,6 +41,8 @@ if bad:
     print(f"ERROR: unknown model id(s) {bad}. Pretrained models: {list(WEIGHTS)}", file=sys.stderr)
     sys.exit(2)
 
+for note in license_notes(ids):   # LIC-1
+    print(f"NOTE: {note}")
 repos = weights_needed(ids)
 if not repos:
     print("None of these models need a download (only the pretrained ones do).")

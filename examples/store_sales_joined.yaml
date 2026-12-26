@@ -33,5 +33,6 @@ forecast:
   aggregate: sum
   metric: RMSLE
   models: [seasonal_naive, ets, lightgbm, chronos_bolt_small, timesfm3]
+  # timesfm3: non-commercial use only (Google's license for its weights); remove it for paid or production work
   backtest_windows: 2
   ensemble: true
