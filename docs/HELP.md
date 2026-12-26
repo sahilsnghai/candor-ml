@@ -89,7 +89,7 @@ uv sync --extra timeseries                # only if you want forecasting (big do
 uv run python -m app.serve
 ```
 
-Open **http://localhost:8000** in your browser. Only this computer can open it. To share it with colleagues, switch login on first (README 14.8): without login the server refuses other computers, because everyone would be an admin.
+Open **http://localhost:8000** in your browser. Only this computer can open it. To share it with colleagues, switch login on first ([reference](REFERENCE.md#148-server-settings-users-and-security) section 14.8): without login the server refuses other computers, because everyone would be an admin.
 
 ### 3.2 The new-run page (step by step mode)
 
@@ -862,4 +862,4 @@ compare: {models: [ridge, rf, lightgbm], sort_metric: RMSLE}
 | A join made no difference to the score | The new columns carry no new information for the forecast period | Normal. Keep the simpler run (see 5.12) |
 | "'How often is there a value?' is set to 'h', but your dates are about one per 'D'" | The chosen frequency is finer than your data (e.g. every hour for daily sales) | Set it to the suggested one, or leave it on "Detect automatically" |
 
-**Still stuck?** Open the run's technical log (bottom of the run page). The last lines usually say what went wrong. The main [README](../README.md) has every setting in full detail. Found a bug? Open an issue: https://github.com/sahilsnghai/candor-ml/issues
+**Still stuck?** Open the run's technical log (bottom of the run page). The last lines usually say what went wrong. The [reference](REFERENCE.md) has every setting in full detail, and [LIMITATIONS.md](LIMITATIONS.md) lists what Candor can't do yet. Found a bug? Open an issue: https://github.com/sahilsnghai/candor-ml/issues

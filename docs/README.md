@@ -1,10 +1,14 @@
 # Documentation
 
-The main user guide (setup, every parameter, UI/API, troubleshooting) is the [project README](../README.md). This folder has the beginner's guide and the change history.
+Start with the [project README](../README.md) (quick start and overview).
 
 | Document | Read it when you want to… |
 |---|---|
 | [HELP.md](HELP.md) | learn and use the tool as a beginner: words, every option and model, scores, tuning, 19 examples, Kaggle datasets (also the UI's **Help** page) |
+| [REFERENCE.md](REFERENCE.md) | look up every setting, the web UI and API, the command line, outputs, server settings and security |
+| [LIMITATIONS.md](LIMITATIONS.md) | know what Candor can't do well yet, and the workarounds |
+| [ROADMAP.md](ROADMAP.md) | see what's next and pick a good first issue |
+| [THIRD_PARTY.md](THIRD_PARTY.md) | check the licenses of the libraries and pretrained models |
 | [CHANGELOG.md](CHANGELOG.md) | see what changed in each version |
 
 ## Quick start for contributors
@@ -23,4 +27,4 @@ Upload one clean table (optionally with columns joined in from other files, such
 
 New data is checked column by column before predicting, with drift warnings and optional reasons per row. Every run (CLI or UI) records its data, settings, code and versions and can be reproduced exactly. Finished runs can be put in use under a stable name, with real-life monitoring. Users have roles, and jobs survive server restarts.
 
-**Use it for:** a quick, honest baseline on one table. **Don't** deploy its models without a person who understands the data checking them, especially with time-dependent data, repeated groups, rare classes or sensitive columns.
+**Use it for:** a quick, honest baseline on one table. **Don't** deploy its models without a person who understands the data checking them, especially with time-dependent data, repeated groups, rare classes or sensitive columns ([LIMITATIONS.md](LIMITATIONS.md)).
