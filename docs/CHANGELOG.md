@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 
 ## [Unreleased]
 
-### Review 2026-12-14 fixes (see docs/ISSUES.md)
+### Review 2026-12-14 fixes
 - **CFG-1:** every runtime setting (storage folder, data folders, host, port, upload limit, parallel jobs, users file, CORS, cleanup, model cache, MLflow, default params file) now comes from one file, `configuration.json` (example: `configuration.example.json`; another file via `AUTOML_CONFIG`). `AUTOML_<KEY>` environment variables still override it. Wrong keys or values stop the server with a plain message. Read by the server, the model server, the scripts and MLflow logging (`src/settings.py`).
 - **SEC-1 (security):** through the API and UI, `data.raw_path` and `data.joins[].path` are accepted only inside an uploaded dataset the user may see or inside `data_dirs` (`configuration.json`, default `data/`), checked after resolving `../` and symbolic links and before the file is opened, so refusals reveal nothing about the file. Admins need `allow_any_path_for_admins`. A `dataset_id` in a training request is now ownership-checked too (before, an editor could train on another editor's upload by id). The CLI is unchanged.
 - **SEC-2 (security):** a model name in use belongs to the person who first promoted it. Only the owner or an admin may promote a new version, roll back or retire it (before, any editor could replace another person's model). Real outcomes (`/feedback`) are accepted only from the owner, an admin, or an app with the name's feedback key (`POST/DELETE /api/registry/{name}/feedback-key`, stored hashed). Existing names are owned by whoever promoted their version 1. The Models in use page shows the owner and manages the key.
@@ -70,7 +70,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 
 ## [0.5.0] - 2026-12-12
 
-Time-series forecasting, and the remaining engineering items from [ISSUES.md](ISSUES.md): E-1, E-2, E-3, E-4, E-5, E-6, E-8, ML-11, UX-3. T-1 (replacing PyCaret) is deliberately not done; see ISSUES.
+Time-series forecasting, and the remaining engineering items from the issue list: E-1, E-2, E-3, E-4, E-5, E-6, E-8, ML-11, UX-3. T-1 (replacing PyCaret) is deliberately not done; see ISSUES.
 
 ### Added
 - **Forecasting** (`base.task: forecast`, `forecast:` section, `src/forecasting.py`). 30 models race on backtests inside the training part; the last `horizon` steps of every series are the exam:
@@ -125,7 +125,7 @@ Time-series forecasting, and the remaining engineering items from [ISSUES.md](IS
 
 ## [0.4.0] - 2026-12-11
 
-ML-1, ML-3, ML-5, UX-1 and UX-2 from [ISSUES.md](ISSUES.md).
+ML-1, ML-3, ML-5, UX-1 and UX-2 from the issue list.
 
 ### Added
 - **Why this prediction** (ML-3): top 3 reasons per row, e.g. `tenure = 2 (+31 pts)`. `predict.py --explain [N]`, `POST /predict?explain=true`, `predict-rows` with `"explain": true` (also structured `reasons`), and a checkbox in the UI. Each column is swapped for values from typical training rows (`models/background.csv`, new train output) and the change in the prediction is measured (`src/explain.py`). Works for every model, no new dependency (chosen over SHAP). About 0.1 s for 200 Titanic rows.
@@ -144,7 +144,7 @@ ML-1, ML-3, ML-5, UX-1 and UX-2 from [ISSUES.md](ISSUES.md).
 
 ## [0.3.0] - 2026-12-11
 
-Seven items from [ISSUES.md](ISSUES.md): ML-2, ML-4, ML-6, ML-7, ML-8, E-7 and part of E-3.
+Seven items from the issue list: ML-2, ML-4, ML-6, ML-7, ML-8, E-7 and part of E-3.
 
 ### Added
 - **Drift warnings at predict time** (ML-6). `models/schema.json` now records each column's normal values (range and percentiles for numbers, the list of values for text with ≤ 50 values, empty share). New data is compared to them: out-of-range numbers, never-seen categories, much emptier columns and a shifted typical value give a plain-English note. Predictions still run. Shown by `predict.py`, the CSV predict endpoint (`notes`), `predict-rows` and the UI. The test set gets the same check (`summary.json` → `test_drift`).
@@ -181,7 +181,7 @@ Seven items from [ISSUES.md](ISSUES.md): ML-2, ML-4, ML-6, ML-7, ML-8, E-7 and p
 
 ## [0.2.0] - 2026-12-11
 
-Fixes from the [project review](REVIEW.md): all five 🔴 "fix first" items, plus several 🟠 ones.
+Fixes from the project review: all five 🔴 "fix first" items, plus several 🟠 ones.
 
 ### Added
 - **Group and time split** (`data.split: random | group | time`, `data.group_column`, `data.time_column`). Group split keeps every group entirely in train or test; time split trains on the oldest rows and tests on the newest. PyCaret's CV folds follow the same rule (`groupkfold` / `timeseries`). The split column is not used as a model input.
@@ -229,4 +229,4 @@ First working version.
 - Config-driven PyCaret + DVC pipeline: ingest → train → evaluate, `params.yaml` validation, 9 example configs, sample-data generator.
 - FastAPI server + plain-JS UI: upload, form generated from `options.py`, presets, background jobs with live progress and leaderboard, plain-language results, charts, model download, CSV prediction.
 - Per-model fixed settings (`compare.model_params`) kept out of tuning.
-- Workarounds for 4 PyCaret bugs and fixes for 3 bugs of our own (see [ARCHIVE.md](ARCHIVE.md)).
+- Workarounds for 4 PyCaret bugs and fixes for 3 bugs of our own.

@@ -32,3 +32,12 @@ predictions.csv
 
 # Server settings (can hold a token): copy configuration.example.json
 configuration.json
+
+# internal notes: kept locally, not published
+docs/ISSUES.md
+docs/ARCHIVE.md
+docs/FEATURE.md
+docs/PROJECT_MAP.md
+docs/reviews/
+docs/CLAUDE.md
+CLAUDE.md

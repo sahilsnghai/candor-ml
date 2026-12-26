@@ -857,4 +857,4 @@ compare: {models: [ridge, rf, lightgbm], sort_metric: RMSLE}
 | A join made no difference to the score | The new columns carry no new information for the forecast period | Normal. Keep the simpler run (see 5.12) |
 | "'How often is there a value?' is set to 'h', but your dates are about one per 'D'" | The chosen frequency is finer than your data (e.g. every hour for daily sales) | Set it to the suggested one, or leave it on "Detect automatically" |
 
-**Still stuck?** Open the run's technical log (bottom of the run page). The last lines usually say what went wrong. The main [README](../README.md) has every setting in full detail, and [ISSUES.md](ISSUES.md) lists known limits.
+**Still stuck?** Open the run's technical log (bottom of the run page). The last lines usually say what went wrong. The main [README](../README.md) has every setting in full detail. Found a bug? Open an issue: https://github.com/sahilsnghai/candor-ml/issues
