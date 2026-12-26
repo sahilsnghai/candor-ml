@@ -44,7 +44,7 @@ from pydantic import BaseModel, Field
 from app.jobstore import JobStore, worker_alive
 from app.options import all_options
 from app.serve import is_local, same_origin
-from app.serving import ModelCache, Registry, drift_flag, log_unexpected, monitor_report, rows_response
+from app.serving import ModelCache, Registry, drift_flags, log_unexpected, monitor_report, rows_response
 from app.users import LOCAL, Users, can_change, can_see
 
 CODE_ROOT = Path(__file__).resolve().parent.parent
@@ -1285,7 +1285,7 @@ def model_predict_rows(name: str, req: RowsRequest):
         raise HTTPException(500, "prediction hit an unexpected problem (details are in storage/logs/server.log). "
                                  "Please try again") from None
     res = rows_response(out, notes, schema, req.explain, clean_deep)
-    ids = REGISTRY.log(name, prod["job_id"], req.rows, out, drift_flag(notes))
+    ids = REGISTRY.log(name, prod["job_id"], req.rows, out, drift_flags(out))
     for p, i in zip(res["predictions"], ids):
         p["prediction_id"] = i
     return {**res, "model": name, "version": prod["version"], "job_id": prod["job_id"]}

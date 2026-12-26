@@ -216,3 +216,43 @@ def test_small_exam_warning():
     assert small_exam_warnings(500, {"no": 300, "yes": 200}) == []
     assert small_exam_warnings(40) == []                                       # regression / forecast: rows only
     assert small_exam_warnings(12)
+
+
+# ---------------------------------------------------------------- REL-3: drift flag per row
+def drift_schema():
+    from checks import feature_schema
+    rng = np.random.default_rng(0)
+    train = pd.DataFrame({"price": rng.uniform(100, 1000, 500), "plan": rng.choice(["basic", "pro"], 500)})
+    return feature_schema(train)
+
+
+def test_drift_rows_per_row():
+    from checks import unusual_rows
+    schema = drift_schema()
+    batch = pd.DataFrame({"price": [500.0] * 30, "plan": ["pro"] * 30})
+    batch.loc[7, "price"] = 1e6                             # one row in another unit
+    batch.loc[12, "plan"] = "enterprise"                    # one row with a plan never seen in training
+    batch.loc[20, "price"] = np.nan                         # empty is filled, not unusual
+    assert list(np.flatnonzero(unusual_rows(batch, schema))) == [7, 12]
+    old = [{"name": "price", "kind": "number"}, {"name": "plan", "kind": "text"}]   # schema without stats
+    assert not unusual_rows(batch, old).any()
+
+
+def test_prediction_log_stores_one_flag_per_row(tmp_path):
+    """A batch with one unusual row logs exactly one drift flag (it used to mark every row of the batch)."""
+    import sqlite3
+    from app.serving import Registry, drift_flags
+    from utils import predict_frame
+
+    class FakePyCaret:
+        @staticmethod
+        def predict_model(model, data, verbose=False, **kw):
+            return data.assign(prediction_label="yes")
+    schema = {"features": drift_schema()}
+    rows = [{"price": 500.0, "plan": "pro"}] * 9 + [{"price": 1e6, "plan": "pro"}]
+    out, notes = predict_frame(FakePyCaret, None, pd.DataFrame(rows), schema)
+    assert notes                                            # the batch still gets its plain-English warning
+    db = tmp_path / "automl.db"
+    Registry(db, tmp_path).log("churn", "job_1", rows, out, drift_flags(out))
+    with sqlite3.connect(db) as c:
+        assert [r[0] for r in c.execute("SELECT drift FROM predictions ORDER BY rowid")] == [0] * 9 + [1]

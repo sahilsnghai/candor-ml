@@ -128,7 +128,9 @@ class Registry:
         return bool(r) and hmac.compare_digest(r[0], hashlib.sha256(key.encode()).hexdigest())
 
     # ------------------------------------------------------------ prediction log + feedback
-    def log(self, name: str, job_id: str, rows: list, out: pd.DataFrame, drift_rows: int) -> list:
+    def log(self, name: str, job_id: str, rows: list, out: pd.DataFrame, drift) -> list:
+        """drift: one 0/1 per row (see drift_flags), or one number for every row."""
+        drift = list(drift) if isinstance(drift, (list, tuple)) else [int(drift)] * len(rows)
         ts, day = time.time(), datetime.now(timezone.utc).strftime("%Y-%m-%d")
         ids = [uuid.uuid4().hex[:16] for _ in rows]
         score = out["prediction_score"] if "prediction_score" in out else [None] * len(rows)
@@ -136,8 +138,8 @@ class Registry:
             c.executemany("INSERT INTO predictions (id, name, job_id, ts, day, row, prediction, score, drift) "
                           "VALUES (?,?,?,?,?,?,?,?,?)",
                           [(i, name, job_id, ts, day, json.dumps(r, default=str), str(p),
-                            None if s is None or pd.isna(s) else float(s), drift_rows)
-                           for i, r, p, s in zip(ids, rows, out["prediction_label"], score)])
+                            None if s is None or pd.isna(s) else float(s), d)
+                           for i, r, p, s, d in zip(ids, rows, out["prediction_label"], score, drift)])
         return ids
 
     def feedback(self, name: str, items: list) -> int:
@@ -201,8 +203,9 @@ def monitor_report(df: pd.DataFrame, task: str, schema: dict, test_scores: dict,
                             f"clearly worse than the exam ({test_scores[key]:g}). The world may have changed: "
                             "consider retraining on recent data.")
     if len(df) and (df["drift"] > 0).mean() > 0.2:
-        warnings.append(f"{(df['drift'] > 0).mean():.0%} of recent predictions came with a drift warning "
-                        "(values unlike the training data).")
+        warnings.append(f"{(df['drift'] > 0).mean():.0%} of recent predictions were for rows with values the "
+                        "model never saw in training (out of range, or a new category). Those answers are "
+                        "guesses: check where the data comes from, or retrain on recent data.")
     if live["rows_with_outcome"] == 0 and len(df):
         warnings.append("No real outcomes sent back yet, so live quality is unknown. Send them to "
                         "POST /api/models/<name>/feedback with the prediction ids.")
@@ -282,9 +285,10 @@ def log_unexpected(log_file: Path, where: str):
         pass
 
 
-def drift_flag(notes: list) -> int:
-    """1 if the prediction came with a drift warning (not counting the 'ignored columns' note)."""
-    return int(any(not n.startswith(("ignored column", "reasons given")) for n in notes))
+def drift_flags(out: pd.DataFrame) -> list:
+    """One 0/1 per predicted row: 1 if that row has a value the model never saw in training (REL-3)."""
+    flags = out.attrs.get("drift_rows") or []
+    return flags if len(flags) == len(out) else [0] * len(out)
 
 
 def rows_response(out: pd.DataFrame, notes: list, schema: dict, explain: bool, clean_deep) -> dict:

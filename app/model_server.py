@@ -23,7 +23,7 @@ CODE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CODE_ROOT / "src"))
 from app.jobstore import JobStore  # noqa: E402
 from app.serve import is_local, same_origin  # noqa: E402
-from app.serving import ModelCache, Registry, drift_flag, rows_response  # noqa: E402
+from app.serving import ModelCache, Registry, drift_flags, rows_response  # noqa: E402
 from app.serving import log_unexpected as serving_log_unexpected  # noqa: E402
 from app.users import Users  # noqa: E402
 import settings  # noqa: E402
@@ -114,7 +114,7 @@ def _predict(name: str, req: Rows):
     except FileNotFoundError as e:
         raise HTTPException(409, str(e))
     res = rows_response(out, notes, schema, req.explain, clean_deep)
-    for p, i in zip(res["predictions"], REGISTRY.log(name, prod["job_id"], req.rows, out, drift_flag(notes))):
+    for p, i in zip(res["predictions"], REGISTRY.log(name, prod["job_id"], req.rows, out, drift_flags(out))):
         p["prediction_id"] = i
     return {**res, "model": name, "version": prod["version"], "job_id": prod["job_id"]}
 

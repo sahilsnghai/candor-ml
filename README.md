@@ -1518,7 +1518,7 @@ curl -X POST localhost:8000/api/models/churn/feedback -H "Content-Type: applicat
 curl localhost:8000/api/models/churn/monitor        # per day: volume, confidence, drift share, real-life scores vs the exam
 ```
 
-The **Models in use** page shows each name, the version in use, live quality next to the exam score, daily numbers and the history, with **Use this again** for a roll-back and **Stop using**. Warnings appear when real-life quality is clearly worse than the exam (at least 30 outcomes), when more than 20% of predictions had drift warnings, or when no outcomes have come back yet. A run that is in use can't be deleted, and a run with a hidden exam score must be revealed before it can be put in use.
+The **Models in use** page shows each name, the version in use, live quality next to the exam score, daily numbers and the history, with **Use this again** for a roll-back and **Stop using**. Warnings appear when real-life quality is clearly worse than the exam (at least 30 outcomes), when more than 20% of predicted rows had values the model never saw in training (each row is flagged on its own), or when no outcomes have come back yet. A run that is in use can't be deleted, and a run with a hidden exam score must be revealed before it can be put in use.
 
 **Who may change a name.** A name belongs to the person who first put it in use (shown as *Owner*). Only the owner or an admin can put a new version in use under it, roll back, stop it, or send real outcomes; everyone else gets a clear refusal, so nobody can replace your model or feed it fake outcomes. An app that sends outcomes for you uses the name's **feedback key** (Models in use page → *Create key*), which you can replace or revoke at any time.
 

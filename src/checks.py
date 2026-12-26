@@ -11,6 +11,7 @@ Nothing in here imports PyCaret, so it is fast to import and easy to test.
 - feature_schema()       records the columns, types and normal values a model was trained on
 - check_columns()        compares new data to that schema before predicting
 - drift_report()         warns when new data looks very different from the training data
+- unusual_rows()         which rows have values the model never saw (per-row drift flag)
 - bootstrap_ci()         confidence range for a test score
 - data_quality()         plain-English data report after upload (duplicates, gaps, outliers, ...)
 - group_report()         test scores per group of a sensitive column (fairness)
@@ -703,6 +704,24 @@ def drift_report(df: pd.DataFrame, schema: list, warn_share: float = 0.05) -> li
                 notes.append(f"'{name}': {share(int(unseen.sum()))} have value(s) never seen in training, "
                              f"e.g. {examples}. The model treats them as unknown.")
     return notes
+
+
+def unusual_rows(df: pd.DataFrame, schema: list) -> np.ndarray:
+    """One True/False per row: does this row have a value outside the training range, or a category never seen
+    in training? The prediction log stores this per row (REL-3), so one odd row doesn't mark its whole batch.
+    Empty values don't count (they are filled with a typical value). Columns without stats are skipped."""
+    flag = np.zeros(len(df), dtype=bool)
+    for col in schema:
+        name = col["name"]
+        if name not in df.columns:
+            continue
+        s = df[name]
+        if col["kind"] == "number" and "min" in col:
+            v = pd.to_numeric(s, errors="coerce")
+            flag |= ((v < col["min"]) | (v > col["max"])).fillna(False).to_numpy()
+        elif col["kind"] == "text" and "values" in col:
+            flag |= (s.notna() & ~s.astype(str).isin(set(col["values"]))).to_numpy()
+    return flag
 
 
 # =====================================================================

@@ -190,9 +190,10 @@ def predict_frame(pc, model, df, schema: dict = None, target: str = None, explai
     Notes include drift warnings: values far from what the model saw in training.
     explain > 0: the first `explain` rows also get reason_1..3 columns (see src/explain.py);
     the structured reasons are in out.attrs["reasons"].
+    out.attrs["drift_rows"]: 1 per row with a value the model never saw in training, else 0.
     """
-    from checks import check_columns, drift_report
-    notes = []
+    from checks import check_columns, drift_report, unusual_rows
+    notes, unusual = [], None
     target = target or (schema or {}).get("target")
     if target and target in df.columns:
         df = df.drop(columns=[target])
@@ -202,9 +203,11 @@ def predict_frame(pc, model, df, schema: dict = None, target: str = None, explai
     if schema:
         df, more = check_columns(df, schema["features"])
         notes += more + drift_report(df, schema["features"])
+        unusual = unusual_rows(df, schema["features"])
     thr = (schema or {}).get("threshold")
     kw = {"probability_threshold": thr} if thr is not None else {}
     out = pc.predict_model(model, data=df, verbose=False, **kw)
+    out.attrs["drift_rows"] = [] if unusual is None else [int(u) for u in unusual]
     if explain:
         if not schema:
             raise ValueError("explanations need models/schema.json; train the model again with this version")
