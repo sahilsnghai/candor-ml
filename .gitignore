@@ -26,7 +26,6 @@ data/processed/
 models/
 reports/
 predictions.csv
-/dvc.lock
 .dvc/cache/
 .dvc/tmp/
 

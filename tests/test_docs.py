@@ -67,3 +67,11 @@ def test_example_files_named_in_the_docs_exist():
         named |= set(re.findall(r"examples/[\w./*-]+", (ROOT / doc).read_text()))
     missing = [n.rstrip(".") for n in sorted(named) if not list(ROOT.glob(n.rstrip(".")))]
     assert missing == [], f"the docs name files that don't exist: {missing}"
+
+
+def test_dvc_can_write_its_lock_file():
+    """DOC-3: DVC refuses to run when dvc.lock is git-ignored ("dvc.lock is git-ignored"), which broke the
+    command-line quick start in a fresh clone. dvc.lock records the last run's data and settings: commit it."""
+    import subprocess
+    r = subprocess.run(["git", "check-ignore", "-q", "dvc.lock"], cwd=ROOT)
+    assert r.returncode == 1, "dvc.lock is git-ignored, so `dvc repro` fails"
