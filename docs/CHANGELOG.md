@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 
 ## [Unreleased]
 
+### Docs
+- README: real screenshots of the UI (new run, forecast results, model race, charts) replace the placeholder image.
+
 ## [0.6.0] - 2026-12-26
 
 The project is now **Candor** (package `candor-ml`): "AutoML that tells you the truth about your model". This
