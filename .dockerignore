@@ -1,0 +1,23 @@
+# keep the image small and free of your data
+.git
+.github
+.venv
+venv
+**/__pycache__
+.pytest_cache
+.ruff_cache
+.coverage
+.dvc/cache
+storage
+data
+models
+reports
+configuration.json
+tests
+docs
+!docs/HELP.md
+!docs/THIRD_PARTY.md
+*.md
+!docs/HELP.md
+!docs/THIRD_PARTY.md
+.claude

@@ -28,7 +28,7 @@ async function route() {
     if (health.insecure_network) {
       const b = document.createElement("div");
       b.className = "callout bad insecure-banner";
-      b.innerHTML = "<b>Not protected:</b> login is off and this server accepts other computers on the network, so anyone who can reach it can read all data and change everything. Switch login on (README 14.8).";
+      b.innerHTML = "<b>Not protected:</b> login is off and this server accepts other computers on the network, so anyone who can reach it can read all data and change everything. Switch login on (docs/REFERENCE.md, section 14.8). In Docker with the port published on 127.0.0.1 only, just this computer can reach it.";
       document.body.insertBefore(b, document.body.children[1] || null);
     }
   } catch { /* older server */ }

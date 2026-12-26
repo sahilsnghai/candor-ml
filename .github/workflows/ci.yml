@@ -54,9 +54,12 @@ jobs:
           tags: candor:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: The container starts and answers /api/health
+      - name: Without login or the opt-in, the container refuses to start
         run: |
-          docker run -d --name candor -p 127.0.0.1:8000:8000 candor:ci
+          if docker run --rm candor:ci; then echo "it started without login or opt-in"; exit 1; fi
+      - name: With the opt-in (as docker-compose.yml), it starts and answers /api/health
+        run: |
+          docker run -d --name candor -p 127.0.0.1:8000:8000 -e AUTOML_INSECURE_NETWORK=true candor:ci
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8000/api/health; then exit 0; fi
             sleep 2
