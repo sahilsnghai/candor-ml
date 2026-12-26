@@ -100,7 +100,7 @@ def test_all_options_forecast_form_and_registry_page(page, tmp_path):
 
 def test_help_page_renders_the_guide(page):
     page.click("a[href='#/help']")
-    page.get_by_role("heading", name="Help: learn and use the Auto ML Pipeline").wait_for()
+    page.get_by_role("heading", name="Help: learn and use Candor").wait_for()
     assert page.locator(".help table").count() > 15                       # glossary, options, models, examples
     assert page.locator(".help pre").count() > 20                         # YAML examples
     assert page.locator("#help-11-19-examples-what-to-choose-and-why").count() == 1

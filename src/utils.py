@@ -339,7 +339,7 @@ def log_to_mlflow(p: dict):
         return
     try:
         mlflow.set_tracking_uri(uri)
-        mlflow.set_experiment(f"automl-{p['data']['target']}")
+        mlflow.set_experiment(f"candor-{p['data']['target']}")
         flat = {}
 
         def walk(d, prefix=""):

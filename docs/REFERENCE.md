@@ -97,7 +97,7 @@ It supports **classification** (predict a category: yes/no, fraud/not fraud, spe
 ## 3. Folder structure
 
 ```
-auto-ml-pipeline/
+candor-ml/
 ├── params.yaml              ← THE file you edit
 ├── dvc.yaml                 ← pipeline definition (stages, inputs, outputs)
 ├── pyproject.toml           ← dependencies for uv (pins Python 3.10–3.11)
@@ -166,10 +166,11 @@ If you have Python 3.12+, install 3.11 from python.org next to it (you don't nee
 
 ## 5. Setup, step by step
 
-### 5.1 Unzip and open a terminal in the folder
+### 5.1 Get the code and open a terminal in the folder
 
 ```bash
-cd auto-ml-pipeline
+git clone https://github.com/sahilsnghai/candor-ml.git
+cd candor-ml
 ```
 
 ### 5.2 Create a virtual environment
@@ -310,8 +311,8 @@ data:
 | `test_size` | 0.1 – 0.3 | 0.2 | Fraction of rows locked away for the final test. **Small data (<1,000 rows):** 0.2–0.25 so the test has enough rows. **Big data (>100k):** 0.1 is plenty. |
 | `stratify` | `true` / `false` | true | Keeps the same class % in train and test. **Always true for classification**, critical when classes are imbalanced. Ignored for regression. |
 | `drop_columns` | list | `[]` | Columns to remove before anything else. Remove: **IDs** (customer_id, phone, name: the model memorises them) and **leaky columns** (anything known only *after* the outcome, like `refund_amount` when predicting fraud). Free text is handled by `free_text` below. |
-| `drop_duplicates` | `true` / `false` | true | Removes exact duplicate rows, checked on the **original** file before `drop_columns` (so two different passengers with the same age and class are not mistaken for duplicates once their names are dropped). Duplicates can land in both train and test and inflate scores. Turn off only if duplicates are real, separate events. |
 | `drop_ids` | `true` / `false` | true | Leaves out **ID columns**: named like an ID (`id`, `*_id`, `uuid`, `email`, `phone`, `name`) or a code (one word, no spaces) that is different in every row. Decided on the training rows; the results list them. The model would otherwise memorise IDs (on the sample churn data, keeping `customer_id` took the exam AUC from 0.80 to 0.56). Whole numbers that differ in every row are kept (they can be measurements). Turn off only if a column named like an ID really describes the row. |
+| `drop_duplicates` | `true` / `false` | true | Removes exact duplicate rows, checked on the **original** file before `drop_columns` (so two different passengers with the same age and class are not mistaken for duplicates once their names are dropped). Duplicates can land in both train and test and inflate scores. Turn off only if duplicates are real, separate events. |
 
 Rows with an empty target are always removed (they can't be learned from).
 

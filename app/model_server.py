@@ -41,7 +41,7 @@ REGISTRY = Registry(STORAGE / "automl.db", RUNS)
 JOBS = JobStore(STORAGE / "automl.db", RUNS)
 MODELS = ModelCache(RUNS, size=CONFIG["model_cache_size"])
 
-app = FastAPI(title="Auto ML model server", description="Predictions for models in use (see GET /api/registry "
+app = FastAPI(title="Candor model server", description="Predictions for models in use (see GET /api/registry "
                                                         "on the main server).", version=settings.version())
 
 

@@ -1,4 +1,4 @@
-# Help: learn and use the Auto ML Pipeline
+# Help: learn and use Candor
 
 This guide is for beginners. It uses short sentences and simple words. You do not need to know machine learning. Read it from the top, or jump to a part:
 
@@ -83,7 +83,7 @@ Read this once. Every later part uses these words.
 ### 3.1 Start
 
 ```bash
-cd auto-ml-pipeline
+git clone https://github.com/sahilsnghai/candor-ml.git && cd candor-ml   # get the code (once)
 uv sync                                   # install (once)
 uv sync --extra timeseries                # only if you want forecasting (big download, ~1 GB)
 uv run python -m app.serve

@@ -78,7 +78,7 @@ if CONFIG["model_cache_dir"]:
 STAGES = ["ingest", "train", "evaluate"]
 
 app = FastAPI(
-    title="Auto ML Pipeline API",
+    title="Candor API",
     description="Upload a CSV, send params (same shape as params.yaml) as JSON or YAML, "
                 "and train in the background. Poll the job for live progress and results.",
     version=settings.version(),

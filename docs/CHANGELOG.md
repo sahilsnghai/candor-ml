@@ -34,7 +34,8 @@ validation, reliability, privacy, docs) and prepares the public open-source laun
   (the real share is reported).
 - **Docs moved:** the long README is now `docs/REFERENCE.md`; the README is a short overview. Section numbers are
   unchanged.
-- Environment variables keep the `AUTOML_` prefix; the folders `src/` and `app/` keep their names.
+- Environment variables keep the `AUTOML_` prefix, and the storage files (`automl.db`) and the login cookie keep their names, so existing setups keep working; the folders `src/` and `app/` keep their names. MLflow runs are logged to experiments named `candor-<target>` (was `automl-<target>`).
+- **ID columns are left out by default** (`data.drop_ids`, ML-8): CLI and API runs on tables with an ID column give different (better) results.
 
 ### Launch
 - **License:** Apache-2.0 (`LICENSE`, `NOTICE`); `docs/THIRD_PARTY.md` lists every dependency and pretrained model

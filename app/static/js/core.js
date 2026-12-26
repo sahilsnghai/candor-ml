@@ -1,4 +1,4 @@
-/* Auto ML Pipeline UI - plain JavaScript, no build step.
+/* Candor UI - plain JavaScript, no build step.
  * The form is generated from GET /api/options, so every option has its help text. */
 
 const S = {
