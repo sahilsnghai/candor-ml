@@ -8,7 +8,7 @@ import json
 
 import pandas as pd
 
-from checks import apply_joins, find_free_text, leakage_report, sample_rows, split_data
+from checks import apply_joins, data_errors, find_free_text, id_columns, leakage_report, sample_rows, split_data
 from utils import ROOT, fail, load_params, progress, write_manifest
 
 p = load_params()
@@ -25,7 +25,7 @@ print(f"Loaded {df.shape[0]} rows x {df.shape[1]} columns from {d['raw_path']}")
 join_notes = []
 if d.get("joins"):   # columns from other files (holidays, prices, store details), matched on key columns
     try:
-        df = apply_joins(df, d["joins"], base_dir=ROOT, notes=join_notes)
+        df = apply_joins(df, d["joins"], base_dir=ROOT, notes=join_notes, dayfirst=bool(d.get("dayfirst")))
     except ValueError as e:
         fail(str(e))
     for n in join_notes:
@@ -65,6 +65,12 @@ if missing:
 groups_all = df[sensitive].copy()
 df = df.drop(columns=drop)
 
+# problems with THIS file for these settings (one answer only, empty target, too few groups): stop plainly
+problems = data_errors(df, target, b["task"], group_column=group_col if split == "group" else None,
+                       folds=int((p.get("compare") or {}).get("fold", 5)), test_size=d["test_size"])
+if problems:
+    fail("\n  - ".join([""] + problems).lstrip("\n"))
+
 # 3. rows without a target are useless for training
 before = len(df)
 df = df.dropna(subset=[target])
@@ -81,15 +87,28 @@ if d.get("sample_rows"):
         notes.append(note)
         print(f"  note: {note}")
 
-# 5. free text (comments, descriptions): as categories every sentence becomes its own value,
-#    which the model can't learn from and which slows everything down
+# 5. split
+try:
+    train, test, split_notes = split_data(
+        df, target, b["task"], method=split, test_size=d["test_size"],
+        random_state=b["random_state"], stratify=d.get("stratify", True),
+        group_column=group_col, time_column=time_col, dayfirst=bool(d.get("dayfirst")))
+except ValueError as e:
+    fail(str(e))
+for n in split_notes:
+    print(f"  note: {n}")
+notes += split_notes
+
+# 6. free text (comments, descriptions): as categories every sentence becomes its own value,
+#    which the model can't learn from and which slows everything down.
+#    Decided on the TRAINING rows only (CLAUDE.md rule 2), then applied to both parts.
 text_action = d.get("free_text", "drop")
 skip = {target, group_col, time_col}
-free_text = find_free_text(df, [c for c in df.columns if c not in skip])
+free_text = find_free_text(train, [c for c in train.columns if c not in skip])
 text_cols = [t["column"] for t in free_text]
 if text_cols:
     if text_action == "drop":
-        df = df.drop(columns=text_cols)
+        train, test = train.drop(columns=text_cols), test.drop(columns=text_cols)
         notes.append(f"removed free-text column(s) {text_cols}: sentences can't be used as categories "
                      "(data.free_text: use turns them into word counts instead)")
     elif text_action == "use":
@@ -99,17 +118,16 @@ if text_cols:
                      "this rarely helps")
     print(f"  note: {notes[-1]}")
 
-# 6. split
-try:
-    train, test, split_notes = split_data(
-        df, target, b["task"], method=split, test_size=d["test_size"],
-        random_state=b["random_state"], stratify=d.get("stratify", True),
-        group_column=group_col, time_column=time_col)
-except ValueError as e:
-    fail(str(e))
-for n in split_notes:
-    print(f"  note: {n}")
-notes += split_notes
+# 6b. ID columns (customer_id, order codes): they identify a row instead of describing it, so as inputs the
+#     model memorises the training rows (ML-8). Same rule as the UI; decided on the TRAINING rows (rule 2).
+#     Sentences are free text (step 6), not IDs.
+ids = (id_columns(train, [c for c in train.columns if c not in skip and c not in text_cols])
+       if d.get("drop_ids", True) else [])
+if ids:
+    train, test = train.drop(columns=ids), test.drop(columns=ids)
+    notes.append(f"left out ID column(s) {ids}: they identify a row instead of describing it, so the model "
+                 "would memorise them (data.drop_ids: false keeps them)")
+    print(f"  note: {notes[-1]}")
 
 # 7. leakage check - on TRAIN rows only, so the test set stays untouched
 action = d.get("leakage_check", "warn")
@@ -136,7 +154,7 @@ test.to_csv(out / "test.csv", index=False)
 groups_all.loc[test.index].to_csv(out / "test_groups.csv", index=False)   # same row order as test.csv
 json.dump({"split": split, "split_notes": notes, "leakage": leak[:15],
            "suspicious_columns": [r["column"] for r in leak if r["suspicious"]],
-           "dropped_columns": dropped,
+           "dropped_columns": dropped, "id_columns": ids,
            "free_text": free_text, "free_text_action": text_action,
            "text_features": text_cols if text_action == "use" else []},
           open(out / "checks.json", "w"), indent=2)

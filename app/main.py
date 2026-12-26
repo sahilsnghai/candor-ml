@@ -1,27 +1,18 @@
 """
 REST API + web UI for the pipeline.
 
-Start:   uv run uvicorn app.main:app --port 8000
-Open:    http://localhost:8000          (UI)
-Docs:    http://localhost:8000/docs     (interactive API docs)
+Start:   uv run python -m app.serve        (app/serve.py: host, port from configuration.json)
+Open:    http://127.0.0.1:8000          (UI)
+Docs:    http://127.0.0.1:8000/docs     (interactive API docs)
 
 Every training job runs the SAME scripts as `dvc repro` (src/ingest.py, src/train.py,
 src/evaluate.py) in its own folder storage/runs/<job_id>/, so jobs never overwrite each other
 or your DVC workspace.
 
-Settings (environment variables, all optional):
-  AUTOML_API_TOKEN      if set, every /api call needs this token (header X-API-Key, or the
-                        automl_token cookie the UI sets after asking for it once)
-  AUTOML_CORS_ORIGINS   comma-separated origins allowed to call the API from other sites
-                        (default: none - the built-in UI is same-origin and doesn't need it)
-  AUTOML_MAX_UPLOAD_MB  biggest CSV upload / prediction file accepted (default 200)
-  AUTOML_KEEP_DAYS      delete finished runs and unused datasets older than this at startup
-                        (default: keep forever). Same as scripts/cleanup_storage.py.
-  AUTOML_MAX_JOBS       trainings that may run at the same time (default 1)
-  AUTOML_STORAGE        where datasets and runs are kept (default ./storage)
+Settings: configuration.json (or the file named by AUTOML_CONFIG), then AUTOML_<KEY> environment
+variables. Every key is listed in configuration.example.json and src/settings.py.
 """
 import copy
-import hmac
 import json
 import os
 import re
@@ -38,7 +29,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 import pandas as pd
 import yaml
@@ -46,48 +37,68 @@ from fastapi import Body, FastAPI, File, HTTPException, Query, Request, UploadFi
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.jobstore import JobStore, worker_alive
 from app.options import all_options
-from app.serving import ModelCache, Registry, drift_flag, monitor_report, rows_response
+from app.serve import is_local, same_origin
+from app.serving import ModelCache, Registry, drift_flags, log_unexpected, monitor_report, rows_response
 from app.users import LOCAL, Users, can_change, can_see
 
 CODE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CODE_ROOT / "src"))
-from checks import data_quality, leakage_report  # noqa: E402
+from checks import data_errors, data_quality, leakage_report, parse_time  # noqa: E402
+from checks import looks_like_id as looks_like_id_column  # noqa: E402
 from storage_cleanup import cleanup  # noqa: E402
 from utils import LOWER_IS_BETTER, config_errors  # noqa: E402
+import settings  # noqa: E402
 
-STORAGE = Path(os.environ.get("AUTOML_STORAGE", CODE_ROOT / "storage")).resolve()
+try:
+    CONFIG = settings.load()
+except settings.SettingsError as e:   # stop with the plain message, not a traceback
+    raise SystemExit(f"Settings problem: {e}")
+STORAGE = CONFIG["storage_dir"]
 # PyCaret writes logs.log into the current folder when a model is loaded in this process: keep it in storage/
 os.environ.setdefault("PYCARET_CUSTOM_LOGGING_PATH", str(STORAGE / "pycaret.log"))
 DATASETS, RUNS = STORAGE / "datasets", STORAGE / "runs"
 DATASETS.mkdir(parents=True, exist_ok=True)
 RUNS.mkdir(parents=True, exist_ok=True)
-MAX_PARALLEL_JOBS = int(os.environ.get("AUTOML_MAX_JOBS", "1"))
-MAX_UPLOAD_MB = float(os.environ.get("AUTOML_MAX_UPLOAD_MB", "200"))
-API_TOKEN = os.environ.get("AUTOML_API_TOKEN") or None
-CORS_ORIGINS = [o.strip() for o in os.environ.get("AUTOML_CORS_ORIGINS", "").split(",") if o.strip()]
-KEEP_DAYS = os.environ.get("AUTOML_KEEP_DAYS")
+MAX_PARALLEL_JOBS = CONFIG["max_jobs"]
+MAX_UPLOAD_MB = float(CONFIG["max_upload_mb"])
+API_TOKEN = CONFIG["api_token"] or None
+CORS_ORIGINS = CONFIG["cors_origins"]
+KEEP_DAYS = CONFIG["keep_days"]
+PARAMS_FILE = CONFIG["params_file"]
+# stage processes inherit these, so CLI-only settings (MLflow, model downloads) follow the configuration too
+if CONFIG["mlflow_uri"]:
+    os.environ.setdefault("AUTOML_MLFLOW_URI", CONFIG["mlflow_uri"])
+if CONFIG["model_cache_dir"]:
+    os.environ.setdefault("HF_HOME", str(CONFIG["model_cache_dir"]))
 STAGES = ["ingest", "train", "evaluate"]
 
 app = FastAPI(
-    title="Auto ML Pipeline API",
+    title="Candor API",
     description="Upload a CSV, send params (same shape as params.yaml) as JSON or YAML, "
                 "and train in the background. Poll the job for live progress and results.",
-    version="1.0.0",
+    version=settings.version(),
 )
 if CORS_ORIGINS:
     app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])
 
 
-USERS = Users(Path(os.environ.get("AUTOML_USERS_FILE", STORAGE / "users.json")), API_TOKEN)
-OPEN_PATHS = ("/api/health", "/api/auth")
+USERS = Users(CONFIG["users_file"], API_TOKEN)
+OPEN_PATHS = ("/api/health", "/api/auth", "/api/logout")
+COOKIE = "automl_token"
 # viewers are read-only, but may predict (it changes nothing)
-VIEWER_POST_OK = re.compile(r"^/api/(jobs/[^/]+/predict(-rows)?|models/[^/]+/predict-rows)$")
+# (feedback: a viewer may send outcomes with the model's feedback key; the route checks it)
+VIEWER_POST_OK = re.compile(r"^/api/(jobs/[^/]+/predict(-rows)?|models/[^/]+/(predict-rows|feedback))$")
 ADMIN_ONLY = re.compile(r"^/api/(storage/|users)")
 OWNED = re.compile(r"^/api/(jobs|datasets)/([^/]+)")
+
+
+def same_site(request: Request) -> bool:
+    return same_origin(request, CORS_ORIGINS)
 
 
 def user_of(request: Request) -> dict:
@@ -103,15 +114,31 @@ def owner_of(kind: str, item_id: str):
     return (m is not None, (m or {}).get("owner"))
 
 
+INSECURE_NETWORK = bool(CONFIG["insecure_network"])
+NOT_LOCAL = ("This server has no login, so it only answers this computer. To use it from other computers, "
+             "switch login on (python scripts/users.py add NAME --role admin, or api_token in configuration.json) "
+             "and restart it; or set insecure_network: true if you fully trust the network.")
+
+
 @app.middleware("http")
 async def require_user(request: Request, call_next):
     """With users (scripts/users.py) or AUTOML_API_TOKEN, /api/* needs a token (header X-API-Key or the
     automl_token cookie). The UI page and /api/health stay open so the UI can load and ask for it.
     Roles and ownership are checked here, in one place, for every job / dataset URL."""
     path, method = request.url.path, request.method
+    # SEC-3: without login, everyone is an admin, so only this computer may connect (unless explicitly allowed),
+    # however the server was started (python -m app.serve refuses a network address up front)
+    if not USERS.enabled and not INSECURE_NETWORK and not is_local(request.client.host if request.client else ""):
+        return JSONResponse({"detail": NOT_LOCAL}, status_code=403)
+    # SEC-4: a change (POST, DELETE ...) must come from this server's own pages, an allowed site (cors_origins),
+    # or a program (curl, scripts: they send no Origin). Otherwise any web page you visit could make your browser
+    # send one: with login off no cookie is needed at all, and SameSite cookies still flow between ports of one host.
+    if path.startswith("/api/") and method not in ("GET", "HEAD", "OPTIONS") and not same_site(request):
+        return JSONResponse({"detail": "refused: this change came from another web site. Use the app's own pages, "
+                                       "or add that site to cors_origins in configuration.json"}, status_code=403)
     if not path.startswith("/api/") or path in OPEN_PATHS:
         return await call_next(request)
-    token = request.headers.get("x-api-key") or request.cookies.get("automl_token") or ""
+    token = request.headers.get("x-api-key") or request.cookies.get(COOKIE) or ""
     user = USERS.resolve(token)
     if not user:
         return JSONResponse({"detail": "login required: send your access token"}, status_code=401)
@@ -136,12 +163,28 @@ async def require_user(request: Request, call_next):
     return await call_next(request)
 
 
-@app.post("/api/auth", tags=["system"], summary="Check an access token (the UI calls this before saving it)")
-def check_token(token: str = Body(..., embed=True)):
+def https(request: Request) -> bool:
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https"
+
+
+@app.post("/api/auth", tags=["system"], summary="Log in: check an access token and keep it in a secure cookie")
+def check_token(request: Request, token: str = Body(..., embed=True)):
+    """The cookie is set by the server (SEC-4): HttpOnly (page scripts can't read the token), SameSite=Strict
+    (other sites can't send it) and Secure over HTTPS. Programs can keep sending the X-API-Key header instead."""
     user = USERS.resolve(token)
     if not user:
         raise HTTPException(401, "wrong token")
-    return {"ok": True, "user": user}
+    res = JSONResponse({"ok": True, "user": user})
+    res.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=https(request), path="/",
+                   max_age=30 * 86400)
+    return res
+
+
+@app.post("/api/logout", tags=["system"], summary="Log out (removes the login cookie)")
+def logout(request: Request):
+    res = JSONResponse({"ok": True})
+    res.delete_cookie(COOKIE, path="/", httponly=True, samesite="strict", secure=https(request))
+    return res
 
 
 @app.get("/api/me", tags=["system"], summary="Who am I (name, role) and is login switched on")
@@ -182,7 +225,6 @@ def clean(v):
 # =====================================================================
 # Datasets
 # =====================================================================
-ID_NAME = re.compile(r"(^id$|_id$|^id_|uuid|^index$|phone|email|^name$)", re.I)
 
 
 def profile(df: pd.DataFrame) -> list:
@@ -192,8 +234,7 @@ def profile(df: pd.DataFrame) -> list:
         s = df[c]
         numeric = pd.api.types.is_numeric_dtype(s)
         nunique = int(s.nunique(dropna=True))
-        looks_like_id = bool(ID_NAME.search(str(c))) or (nunique == n and n > 20 and
-                                                          (not numeric or pd.api.types.is_integer_dtype(s)))
+        looks_like_id = looks_like_id_column(s, c)   # the same rule ingest uses (data.drop_ids, ML-8)
         if numeric and nunique > 20:
             suggested = "regression"
         else:
@@ -203,14 +244,14 @@ def profile(df: pd.DataFrame) -> list:
             sample = s.dropna().astype(str).head(200)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                looks_like_date = bool(pd.to_datetime(sample, errors="coerce").notna().mean() > 0.9)
+                looks_like_date = bool(parse_time(sample).notna().mean() > 0.9)   # several formats are fine
         cols.append({
             "name": c,
             "kind": "number" if numeric else "text",
             "dtype": str(s.dtype),
             "unique": nunique,
             "missing": int(s.isna().sum()),
-            "missing_pct": round(100 * float(s.isna().mean()), 1),
+            "missing_pct": round(100 * float(s.isna().mean()), 1) if n else 0.0,
             "examples": [clean(x) for x in s.dropna().unique()[:5]],
             "suggested_task": suggested,
             "looks_like_id": looks_like_id,
@@ -257,40 +298,63 @@ def guess_target(cols: list) -> str:
     return (usable or [c["name"] for c in cols])[-1]
 
 
+def read_upload(path: Path) -> pd.DataFrame:
+    """The uploaded file as a table, or a 400 with a plain message (never a raw library error)."""
+    try:
+        df = pd.read_csv(path)
+    except pd.errors.EmptyDataError:
+        raise HTTPException(400, "the file is empty: it needs a header row (column names) and at least one row")
+    except UnicodeDecodeError:
+        raise HTTPException(400, "this doesn't look like a CSV text file (is it an Excel or zip file? "
+                                 "Save it as CSV first)")
+    except Exception as e:
+        raise HTTPException(400, f"could not read the file as CSV: {str(e).splitlines()[0][:200]}. "
+                                 "Check that it is a comma-separated text file with a header row")
+    if df.empty:
+        raise HTTPException(400, "the file has column names but no rows: there is nothing to learn from")
+    if df.shape[1] < 2:
+        raise HTTPException(400, "need at least 2 columns (the column to predict and at least one other). "
+                                 "If the file uses ; or tabs between values, save it with commas")
+    return df
+
+
+def dataset_from_file(path: Path, filename: str, size: int, owner: str) -> dict:
+    df = read_upload(path)
+    columns = profile(df)
+    return {
+        "dataset_id": path.parent.name,
+        "filename": filename,
+        "path": str(path),
+        "rows": int(df.shape[0]),
+        "columns_count": int(df.shape[1]),
+        "size_kb": round(size / 1024, 1),
+        "uploaded_at": now(),
+        "owner": owner,
+        "columns": columns,
+        "suggested_target": guess_target(columns),
+        "preview": json.loads(df.head(15).to_json(orient="records")),
+    }
+
+
 @app.post("/api/datasets", tags=["datasets"], summary="Upload a CSV file")
 async def upload_dataset(request: Request, file: UploadFile = File(..., description="CSV file with a header row")):
     dataset_id = new_id("ds")
     folder = DATASETS / dataset_id
     folder.mkdir(parents=True)
     path = folder / "data.csv"
-    try:
+    try:   # any failure, expected or not, leaves no half-made dataset behind (DATA-4)
         size = await save_upload(file, path)
         if not size:
-            raise HTTPException(400, "empty file")
-        try:
-            df = pd.read_csv(path)
-        except Exception as e:
-            raise HTTPException(400, f"could not read CSV: {e}")
-        if df.shape[1] < 2:
-            raise HTTPException(400, "need at least 2 columns (features + target)")
+            raise HTTPException(400, "the file is empty: it needs a header row (column names) and at least one row")
+        # reading and profiling a big file takes seconds: do it in a worker thread so the server keeps answering (REL-2)
+        meta = await run_in_threadpool(dataset_from_file, path, file.filename, size, user_of(request)["name"])
+        write_json(folder / "meta.json", meta)
     except HTTPException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
-    columns = profile(df)
-    meta = {
-        "dataset_id": dataset_id,
-        "filename": file.filename,
-        "path": str(path),
-        "rows": int(df.shape[0]),
-        "columns_count": int(df.shape[1]),
-        "size_kb": round(size / 1024, 1),
-        "uploaded_at": now(),
-        "owner": user_of(request)["name"],
-        "columns": columns,
-        "suggested_target": guess_target(columns),
-        "preview": json.loads(df.head(15).to_json(orient="records")),
-    }
-    write_json(folder / "meta.json", meta)
+    except Exception as e:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise HTTPException(400, f"could not use this file: {str(e).splitlines()[0][:200]}") from None
     return meta
 
 
@@ -350,7 +414,7 @@ def delete_dataset(dataset_id: str):
 # Params
 # =====================================================================
 def default_params() -> dict:
-    return yaml.safe_load((CODE_ROOT / "params.yaml").read_text())
+    return yaml.safe_load(PARAMS_FILE.read_text())
 
 
 def deep_merge(base: dict, override: dict) -> dict:
@@ -384,36 +448,79 @@ class TrainRequest(BaseModel):
         }}]}}
 
 
-def resolve_joins(p: dict, user: dict) -> list:
+DATA_DIRS = CONFIG["data_dirs"]
+OUTSIDE = ("is outside the folders this server may read data from. Upload the file (New run, or POST /api/datasets) "
+           "and use its dataset id instead, or ask the server's admin to add its folder to data_dirs in "
+           "configuration.json")
+
+
+def allowed_path(text, user: dict, what: str) -> Path:
+    """A data file named in the settings, made absolute with symlinks and ../ resolved. Through the API it must lie
+    in an uploaded dataset the user may see, or in one of data_dirs (configuration.json); admins may read other
+    files only with allow_any_path_for_admins. The check comes BEFORE the file is opened, so the message never
+    reveals anything about files outside (SEC-1). The CLI (ingest.py) is not restricted."""
+    p = Path(str(text)).expanduser()
+    p = (p if p.is_absolute() else CODE_ROOT / p).resolve()
+    datasets = DATASETS.resolve()
+    if p.is_relative_to(datasets):
+        rel = p.relative_to(datasets).parts
+        meta = read_json(datasets / rel[0] / "meta.json") if rel else None
+        if not meta or not can_see(user, meta.get("owner")) or Path(meta["path"]).resolve() != p:
+            raise HTTPException(422, f"{what}: uploaded file not found")   # same answer whether it exists or not
+    elif not any(p.is_relative_to(d) for d in DATA_DIRS) and not (
+            user["role"] == "admin" and CONFIG["allow_any_path_for_admins"]):
+        raise HTTPException(422, f"{what}: '{text}' {OUTSIDE}")
+    if not p.is_file():
+        raise HTTPException(422, f"{what}: file not found: {text}. Upload it and use its dataset id")
+    return p
+
+
+def meta_columns(meta: dict) -> list:
+    return [c["name"] for c in meta["columns"]]
+
+
+def visible_dataset(dataset_id: str, user: dict) -> dict:
+    """meta.json of an uploaded dataset the user may see; 404 otherwise (also for ids in a request body,
+    which the URL middleware never sees)."""
+    meta = read_json(DATASETS / str(dataset_id) / "meta.json") if re.fullmatch(r"ds_[\w-]+", str(dataset_id)) else None
+    if not meta or not can_see(user, meta.get("owner")):
+        raise HTTPException(404, f"dataset '{dataset_id}' not found")
+    return meta
+
+
+def resolve_joins(p: dict, user: dict) -> dict:
     """data.joins may name uploaded files by dataset id ("ds_..."): turn them into file paths, check the user may
-    see them, and return the column names the joins will add (so forecast / column checks know about them)."""
+    see them, and return the columns the joins will add as {column: known_in_advance} (so forecast / column checks
+    know about them)."""
     from checks import normalize_joins
-    added = []
+    added = {}
     for i, j in enumerate(normalize_joins(p["data"].get("joins")) or [], 1):
         if not isinstance(j, dict):
             continue
         ref = j.get("dataset_id") or (j.get("path") if str(j.get("path", "")).startswith("ds_") else None)
         if ref:
-            meta = read_json(DATASETS / ref / "meta.json")
-            if not meta or not can_see(user, meta.get("owner")):
-                raise HTTPException(422, f"data.joins #{i}: uploaded file '{ref}' not found")
+            try:
+                meta = visible_dataset(ref, user)
+            except HTTPException:
+                raise HTTPException(422, f"data.joins #{i}: uploaded file '{ref}' not found") from None
             j.update(dataset_id=ref, path=meta["path"], label=meta.get("filename"))
             cols = [c["name"] for c in meta["columns"]]
         else:
-            path = Path(j.get("path", ""))
-            path = path if path.is_absolute() else CODE_ROOT / path
-            if not path.exists():
-                raise HTTPException(422, f"data.joins #{i}: file not found: {path}. Upload it and use its dataset id")
+            path = allowed_path(j.get("path", ""), user, f"data.joins #{i}")
             j["path"] = str(path)
-            cols = list(pd.read_csv(path, nrows=0).columns)
+            try:
+                cols = list(pd.read_csv(path, nrows=0).columns)
+            except Exception:
+                raise HTTPException(422, f"data.joins #{i}: '{j['path']}' could not be read as a CSV file") from None
         on = [j["on"]] if isinstance(j.get("on"), str) else list(j.get("on") or [])
+        known = j.get("known_in_advance") is True
         if j.get("duplicates") == "count":
-            added.append(f"{j.get('prefix') or ''}count")
+            added[f"{j.get('prefix') or ''}count"] = known
         else:
             keep = j["columns"] if j.get("columns") is not None else [c for c in cols if c not in on]
-            added += [f"{j.get('prefix') or ''}{c}" for c in keep]
+            added.update({f"{j.get('prefix') or ''}{c}": known for c in keep})
         if j.get("indicator"):
-            added.append(j["indicator"])
+            added[j["indicator"]] = known
     return added
 
 
@@ -440,11 +547,12 @@ def build_params(req: TrainRequest, who: dict = None) -> dict:
         raise HTTPException(422, "preprocess.extra must be a JSON object")
     p["preprocess"].update(extra)
 
-    joined = resolve_joins(p, who or LOCAL)   # who = the logged-in person (`user` below is their settings)
+    who = who or LOCAL                        # the logged-in person (`user` below is their settings)
+    joined = resolve_joins(p, who)
     if req.dataset_id:
-        meta = dataset_meta(req.dataset_id)
+        meta = visible_dataset(req.dataset_id, who)
         p["data"]["raw_path"] = meta["path"]
-        cols = [c["name"] for c in meta["columns"]] + joined
+        cols = [c["name"] for c in meta["columns"]] + list(joined)
         target = p["data"].get("target")
         if target not in cols:
             raise HTTPException(422, f"target '{target}' is not a column of this dataset. Columns: {cols}")
@@ -454,6 +562,15 @@ def build_params(req: TrainRequest, who: dict = None) -> dict:
         col = p["data"].get(f"{split}_column") if split in ("group", "time") else None
         if col and col not in cols:
             raise HTTPException(422, f"data.{split}_column '{col}' is not a column of this dataset")
+        task = p["base"].get("task")
+        if task in ("classification", "regression"):   # VAL-1: the file itself, before a job starts
+            use = [c for c in {target, col if split == "group" else None} if c and c in meta_columns(meta)]
+            if use:
+                problems = config_errors(p) or data_errors(
+                    pd.read_csv(meta["path"], usecols=use), target, task, group_column=col if split == "group" else None,
+                    folds=int(p["compare"].get("fold", 5) or 5), test_size=float(p["data"].get("test_size", 0.2) or 0.2))
+                if problems:
+                    raise HTTPException(422, {"message": "invalid params", "errors": problems})
         if p["base"].get("task") == "forecast":
             fc = p["forecast"]
             idc = fc.get("id_column")
@@ -461,14 +578,12 @@ def build_params(req: TrainRequest, who: dict = None) -> dict:
             bad = [c for c in used if c and c not in cols]
             if bad:
                 raise HTTPException(422, f"forecast column(s) {bad} are not columns of this dataset")
+            from forecasting import joined_roles, not_known_error
+            bad, _ = joined_roles(list(fc.get("covariates") or []), joined)
+            if bad:   # ML-6: a joined column is only "known in advance" when its join says so
+                raise HTTPException(422, not_known_error(bad))
     else:
-        raw = Path(p["data"].get("raw_path", ""))
-        if not raw.is_absolute():
-            raw = CODE_ROOT / raw
-        if not raw.exists():
-            raise HTTPException(422, f"data file not found: {raw}. Upload it via POST /api/datasets "
-                                     "and pass dataset_id.")
-        p["data"]["raw_path"] = str(raw)
+        p["data"]["raw_path"] = str(allowed_path(p["data"].get("raw_path", ""), who, "data.raw_path"))
 
     errors = config_errors(p)
     if errors:
@@ -673,7 +788,7 @@ class JobManager:
                     log.write("\nCancelled by user.\n")
                     return
                 if code != 0:
-                    err = next((l for l in reversed(last_lines) if "CONFIG ERROR" in l or "Error" in l),
+                    err = next((ln for ln in reversed(last_lines) if "CONFIG ERROR" in ln or "Error" in ln),
                                last_lines[-1] if last_lines else f"{stage} failed")
                     block = "\n".join(last_lines[-6:])
                     self.update(job_id, status="failed", error=err, error_detail=block,
@@ -710,7 +825,22 @@ def cv_score(summary: dict, metric: str):
 
 # Exam lock (ISSUES ML-1): picking the run with the best TEST score quietly turns the test set into
 # training data. Locked runs hide everything computed on the test rows until the user picks a final run.
-TEST_ONLY_SUMMARY_KEYS = ("test_ci", "test_scores_at_50pct", "fairness")
+# Every summary key computed from the test rows. New runs also list theirs in summary["exam_keys"] (written by
+# evaluate), so a key added later is hidden even if this list is forgotten; the list covers older runs.
+TEST_ONLY_SUMMARY_KEYS = ("test_ci", "test_scores_at_50pct", "fairness", "test_drift", "test_class_counts",
+                          "positive_rate", "majority_baseline_accuracy", "baseline_mae", "exam_warnings",
+                          "exam_small")
+
+
+def hide_exam(summary: Optional[dict]) -> Optional[dict]:
+    if not summary:
+        return summary
+    hidden = set(TEST_ONLY_SUMMARY_KEYS) | set(summary.get("exam_keys") or [])
+    return {k: v for k, v in summary.items() if k not in hidden}
+
+
+def is_locked(job_id: str) -> bool:
+    return bool((jobs.store.get(job_id) or {}).get("test_locked"))
 
 
 def exam_views(dataset_id: Optional[str]) -> Optional[int]:
@@ -723,7 +853,7 @@ def exam_views(dataset_id: Optional[str]) -> Optional[int]:
 
 def read_results(job_id: str) -> dict:
     run = jobs.path(job_id)
-    job = read_json(run / "job.json", {})
+    job = jobs.store.get(job_id) or read_json(run / "job.json", {})
     locked = bool(job.get("test_locked"))
     rep = run / "reports"
     lb = None
@@ -736,10 +866,11 @@ def read_results(job_id: str) -> dict:
     preds = None
     if (rep / "test_predictions.csv").exists():
         preds = json.loads(pd.read_csv(rep / "test_predictions.csv").head(50).to_json(orient="records"))
-    plots = sorted(p.name for p in (rep / "plots").glob("*.png")) if (rep / "plots").exists() else []
+    # charts drawn from the exam rows (forecast: what happened vs the forecast) live in exam_plots/
+    plots = sorted(p.name for d in (["plots"] if locked else ["plots", "exam_plots"]) for p in (rep / d).glob("*.png"))
     summary = read_json(rep / "summary.json")
-    if locked and summary:
-        summary = {k: v for k, v in summary.items() if k not in TEST_ONLY_SUMMARY_KEYS}
+    if locked:
+        summary = hide_exam(summary)
     return {
         "test_locked": locked,
         "exam_views": exam_views(job.get("dataset_id")),
@@ -806,6 +937,8 @@ def reproduction(job: dict) -> Optional[dict]:
     a, b = (read_json(RUNS / i / "reports/manifest.json") or {} for i in (orig, job["job_id"]))
     ma, mb = (read_json(RUNS / i / "reports/metrics.json") or {} for i in (orig, job["job_id"]))
     diffs = {k: round(float(mb[k]) - float(ma[k]), 6) for k in ma if k in mb and abs(float(mb[k]) - float(ma[k])) > 1e-9}
+    if is_locked(orig) or job.get("test_locked"):   # the differences are exam numbers too
+        diffs = {k: "hidden (exam locked)" for k in diffs}
     return {"of": orig, "same_data": a.get("data", {}).get("sha256") == b.get("data", {}).get("sha256"),
             "same_code": a.get("code_sha256") == b.get("code_sha256"),
             "same_versions": a.get("versions") == b.get("versions"),
@@ -838,7 +971,7 @@ def get_logs(job_id: str, offset: int = Query(0, ge=0)):
     data = f.read_bytes()
     chunk = data[offset:].decode("utf-8", errors="replace")
     # progress lines are for the progress bar, not for people
-    chunk = "".join(l for l in chunk.splitlines(keepends=True) if not l.startswith("@@PROGRESS"))
+    chunk = "".join(ln for ln in chunk.splitlines(keepends=True) if not ln.startswith("@@PROGRESS"))
     return PlainTextResponse(chunk, headers={"X-Next-Offset": str(len(data))})
 
 
@@ -857,10 +990,23 @@ def get_job_params(job_id: str):
 
 @app.get("/api/jobs/{job_id}/plots/{filename}", tags=["jobs"])
 def get_plot(job_id: str, filename: str):
-    f = (jobs.path(job_id) / "reports/plots" / filename).resolve()
-    if not f.is_relative_to(jobs.path(job_id).resolve()) or not f.exists():
-        raise HTTPException(404, "plot not found")
-    return FileResponse(f, media_type="image/png")
+    run = jobs.path(job_id).resolve()
+    dirs = ["plots"] if is_locked(job_id) else ["plots", "exam_plots"]   # exam charts only after unlock
+    for d in dirs:
+        f = (run / "reports" / d / filename).resolve()
+        if f.is_relative_to(run / "reports" / d) and f.is_file():
+            return FileResponse(f, media_type="image/png")
+    raise HTTPException(404, "plot not found")
+
+
+@app.get("/api/jobs/{job_id}/exam-log", tags=["jobs"], response_class=PlainTextResponse,
+         summary="The final exam's detailed output (per-class report, fairness lines); after unlock only")
+def get_exam_log(job_id: str):
+    jobs.get(job_id)
+    if is_locked(job_id):
+        raise HTTPException(409, "the exam score of this run is hidden; reveal it first (unlock-test)")
+    f = jobs.path(job_id) / "reports/exam_log.txt"
+    return f.read_text() if f.exists() else ""
 
 
 @app.get("/api/jobs/{job_id}/model", tags=["jobs"], summary="Download the trained model (.pkl)")
@@ -913,7 +1059,7 @@ def download_bundle(job_id: str):
     task = schema.get("task") or jobs.get(job_id).get("task", "classification")
     readme = BUNDLE_README.format(
         task=task,
-        predict_line=(f"out = predict_model(model, data=df, probability_threshold=schema[\"threshold\"])"
+        predict_line=("out = predict_model(model, data=df, probability_threshold=schema[\"threshold\"])"
                       if thr is not None else "out = predict_model(model, data=df)"),
         cutoff_note=(f"Yes/no cut-off: {thr}. The model says \"{schema.get('positive_label')}\" when its chance "
                      f"is at least {thr:.0%}. Loading model.pkl without probability_threshold uses 50% instead."
@@ -1004,18 +1150,21 @@ async def predict(job_id: str, file: UploadFile = File(...),
     inp, out = pred_dir / f"{pid}_input.csv", pred_dir / f"{pid}_predictions.csv"
     await save_upload(file, inp)
     env = {**os.environ, "PIPELINE_RUN_DIR": str(run), "PYTHONWARNINGS": "ignore"}
-    res = subprocess.run([sys.executable, str(CODE_ROOT / "src/predict.py"), "--input", str(inp),
-                          "--output", str(out)] + (["--explain"] if explain else []),
-                         cwd=run, env=env, capture_output=True, text=True)
+    # predict.py loads the model (seconds): wait for it in a worker thread so the server keeps answering (REL-2)
+    res = await run_in_threadpool(subprocess.run, [sys.executable, str(CODE_ROOT / "src/predict.py"), "--input",
+                                                   str(inp), "--output", str(out)] + (["--explain"] if explain else []),
+                                  cwd=run, env=env, capture_output=True, text=True)
     if res.returncode != 0:
         msg = (res.stderr or res.stdout).strip().splitlines()[-1]
         raise HTTPException(400, f"prediction failed: {msg.removeprefix('ERROR: ')}")
     if format == "csv":
         return FileResponse(out, filename="predictions.csv", media_type="text/csv")
-    df = pd.read_csv(out)
+    df = await run_in_threadpool(pd.read_csv, out)
     # predict.py prints column notes and drift warnings as "note: ..." lines
     notes = [ln.removeprefix("note: ") for ln in res.stdout.splitlines() if ln.startswith("note: ")]
+    method = next((ln.split(": ", 1)[1] for ln in res.stdout.splitlines() if ln.startswith("reason_method: ")), None)
     return {"rows": len(df), "download_url": f"/api/jobs/{job_id}/predictions/{out.name}", "notes": notes,
+            "reason_method": method,
             "predictions": json.loads(df.head(500).to_json(orient="records"))}
 
 
@@ -1031,7 +1180,7 @@ class RowsRequest(BaseModel):
         {"Pclass": 3, "Sex": "male", "Age": 22, "SibSp": 1, "Parch": 0, "Fare": 7.25, "Embarked": "S"}]}]}}
 
 
-MODELS = ModelCache(RUNS)
+MODELS = ModelCache(RUNS, size=CONFIG["model_cache_size"])
 REGISTRY = Registry(STORAGE / "automl.db", RUNS)
 
 
@@ -1054,6 +1203,10 @@ def predict_rows(job_id: str, req: RowsRequest):
         out, notes, schema = MODELS.predict(job_id, j["task"], j["target"], req.rows, req.explain, req.explain_method)
     except ValueError as e:
         raise HTTPException(422, str(e))
+    except Exception:   # REL-1: logged with its traceback (uvicorn's own log is silenced once PyCaret loads)
+        log_unexpected(STORAGE / "logs/server.log", "predict-rows")
+        raise HTTPException(500, "prediction hit an unexpected problem (details are in storage/logs/server.log). "
+                                 "Please try again") from None
     return rows_response(out, notes, schema, req.explain, clean_deep)
 
 
@@ -1084,14 +1237,23 @@ def registry_promote(name: str, req: PromoteRequest, request: Request):
         raise HTTPException(403, "you can only put your own runs in use")
     if j.get("test_locked"):
         raise HTTPException(409, "reveal this run's exam score first (it is still locked)")
-    return REGISTRY.promote(name, req.job_id, user["name"], req.note)
+    try:
+        return REGISTRY.promote(name, req.job_id, user["name"], req.note, admin=user["role"] == "admin")
+    except PermissionError as e:
+        raise HTTPException(403, f"the name '{name}' belongs to {e.args[0]}, who put it in use first. "
+                                 "Choose another name, or ask them (or an admin) to put your run in use") from None
+
+
+def name_owner_only(name: str, user: dict, action: str):
+    """Only the owner of a model name (the first person who put it in use) or an admin may change it (SEC-2)."""
+    owner = REGISTRY.owner(name)
+    if owner is not None and user["role"] != "admin" and owner != user["name"]:
+        raise HTTPException(403, f"only {owner} (who put '{name}' in use) or an admin can {action}")
 
 
 @app.post("/api/registry/{name}/retire", tags=["models in use"], summary="Stop using a named model")
 def registry_retire(name: str, request: Request):
-    prod, user = REGISTRY.production(name), user_of(request)
-    if prod and user["role"] != "admin" and prod["promoted_by"] != user["name"]:
-        raise HTTPException(403, "only the person who put it in use, or an admin, can retire it")
+    name_owner_only(name, user_of(request), "stop using it")
     if not REGISTRY.retire(name):
         raise HTTPException(404, f"no model in use called '{name}'")
     return {"retired": name}
@@ -1115,8 +1277,12 @@ def model_predict_rows(name: str, req: RowsRequest):
                                             req.explain_method)
     except ValueError as e:
         raise HTTPException(422, str(e))
+    except Exception:   # REL-1: logged with its traceback (uvicorn's own log is silenced once PyCaret loads)
+        log_unexpected(STORAGE / "logs/server.log", "predict-rows")
+        raise HTTPException(500, "prediction hit an unexpected problem (details are in storage/logs/server.log). "
+                                 "Please try again") from None
     res = rows_response(out, notes, schema, req.explain, clean_deep)
-    ids = REGISTRY.log(name, prod["job_id"], req.rows, out, drift_flag(notes))
+    ids = REGISTRY.log(name, prod["job_id"], req.rows, out, drift_flags(out))
     for p, i in zip(res["predictions"], ids):
         p["prediction_id"] = i
     return {**res, "model": name, "version": prod["version"], "job_id": prod["job_id"]}
@@ -1127,9 +1293,40 @@ class FeedbackRequest(BaseModel):
                                  description='[{"prediction_id": "...", "actual": "yes"}, ...]')
 
 
+@app.post("/api/registry/{name}/feedback-key", tags=["models in use"],
+          summary="Create (or replace) the key an app uses to send outcomes for this name; shown once")
+def feedback_key_create(name: str, request: Request):
+    if not REGISTRY.owner(name):
+        raise HTTPException(404, f"no model called '{name}'. See GET /api/registry")
+    name_owner_only(name, user_of(request), "create its feedback key")
+    key = REGISTRY.new_feedback_key(name, user_of(request)["name"])
+    return {"name": name, "feedback_key": key,
+            "note": "Shown only now. Send it as the X-Feedback-Key header with POST /api/models/{name}/feedback."}
+
+
+@app.delete("/api/registry/{name}/feedback-key", tags=["models in use"], summary="Revoke the feedback key")
+def feedback_key_revoke(name: str, request: Request):
+    name_owner_only(name, user_of(request), "revoke its feedback key")
+    if not REGISTRY.revoke_feedback_key(name):
+        raise HTTPException(404, f"'{name}' has no feedback key")
+    return {"revoked": name}
+
+
 @app.post("/api/models/{name}/feedback", tags=["models in use"],
           summary="Send the real outcomes of earlier predictions (what really happened)")
-def model_feedback(name: str, req: FeedbackRequest):
+def model_feedback(name: str, req: FeedbackRequest, request: Request):
+    """Accepted from the name's owner, an admin, or anyone sending the name's key in X-Feedback-Key
+    (fake outcomes would make the live-quality numbers lie)."""
+    user = user_of(request)
+    key = request.headers.get("x-feedback-key")
+    if key:
+        if not REGISTRY.feedback_key_ok(name, key):
+            raise HTTPException(403, "wrong or revoked feedback key")
+    else:
+        owner = REGISTRY.owner(name)
+        if user["role"] != "admin" and owner != user["name"]:
+            raise HTTPException(403, f"only {owner or 'the owner'} (who put '{name}' in use), an admin, or an app "
+                                     "with the model's feedback key (X-Feedback-Key header) can send outcomes")
     bad = [o for o in req.outcomes if "prediction_id" not in o or "actual" not in o]
     if bad:
         raise HTTPException(422, "each outcome needs prediction_id and actual")
@@ -1142,8 +1339,10 @@ def model_feedback(name: str, req: FeedbackRequest):
 def model_monitor(name: str, days: int = Query(30, ge=1, le=365)):
     prod, j = in_use(name)
     sm = read_json(jobs.path(prod["job_id"]) / "reports/summary.json") or {}
+    locked = is_locked(prod["job_id"])   # can't normally happen (promote needs unlock), but never leak the exam
     report = monitor_report(REGISTRY.monitor(name, days), j["task"], read_json(jobs.path(prod["job_id"]) / "models/schema.json"),
-                            read_json(jobs.path(prod["job_id"]) / "reports/metrics.json"), sm.get("test_ci"))
+                            None if locked else read_json(jobs.path(prod["job_id"]) / "reports/metrics.json"),
+                            None if locked else sm.get("test_ci"))
     return clean_deep({"model": name, "in_use": prod, "days": days, **report})
 
 
@@ -1217,7 +1416,9 @@ def help_text():
 @app.get("/api/health", tags=["system"])
 def health():
     return {"ok": True, "max_parallel_jobs": MAX_PARALLEL_JOBS, "auth_required": USERS.enabled,
-            "max_upload_mb": MAX_UPLOAD_MB}
+            "max_upload_mb": MAX_UPLOAD_MB,
+            # the UI shows a red banner: login off, and other computers are allowed in
+            "insecure_network": INSECURE_NETWORK and not USERS.enabled}
 
 
 @app.post("/api/storage/cleanup", tags=["system"], summary="Delete finished runs / unused datasets older than N days")

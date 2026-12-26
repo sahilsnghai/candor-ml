@@ -26,9 +26,11 @@ data/processed/
 models/
 reports/
 predictions.csv
-/dvc.lock
 .dvc/cache/
 .dvc/tmp/
+
+# Server settings (can hold a token): copy configuration.example.json
+configuration.json
 
 # internal notes: kept locally, not published
 docs/ISSUES.md

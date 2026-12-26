@@ -1,7 +1,8 @@
 # Kaggle Store Sales with extra files joined in (data.joins): national holidays and oil prices.
-# Same as store_sales.yaml, plus two columns "known in advance". Files from the competition zip, in data/raw/store-sales/.
-# Note: oil prices are NOT really known in advance; here the real prices of the test days are used, which is
-# fine for learning and for the Kaggle test period, but in real life you would need an oil-price forecast.
+# Files from the competition zip, in data/raw/store-sales/.
+# Holidays are known in advance (known_in_advance: true): a column "known in advance" for the models.
+# Oil prices are NOT known in advance (you don't know next week's price), so the oil join is left at the safe
+# default: the models see past oil prices only, never the real prices of the days they forecast.
 
 base:
   task: forecast
@@ -17,18 +18,21 @@ data:
       columns: []                                     # bring no text columns, only the 1/0 flag below
       duplicates: first                               # some dates have two national events
       indicator: is_national_holiday
+      known_in_advance: true                          # holidays are in the calendar ahead of time
     - path: data/raw/store-sales/oil.csv
       on: [date]
       fill: ffill                                     # no oil price on weekends: use Friday's
+      # known_in_advance: false (default) -> past-only information
 
 forecast:
   time_column: date
   id_column: [store_nbr, family]
   horizon: 16
   freq: D
-  covariates: [onpromotion, is_national_holiday, dcoilwtico]
+  covariates: [onpromotion, is_national_holiday]   # dcoilwtico: past-only (not known in advance)
   aggregate: sum
   metric: RMSLE
   models: [seasonal_naive, ets, lightgbm, chronos_bolt_small, timesfm3]
+  # timesfm3: non-commercial use only (Google's license for its weights); remove it for paid or production work
   backtest_windows: 2
   ensemble: true

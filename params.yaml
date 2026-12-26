@@ -1,7 +1,7 @@
 # =====================================================================
 #  params.yaml  -  THE ONLY FILE YOU NEED TO EDIT
 #  Change values here, then run:  dvc repro
-#  Full explanation of every option: see README.md (section 6)
+#  Full explanation of every option: see docs/REFERENCE.md (section 6)
 # =====================================================================
 
 base:
@@ -13,22 +13,24 @@ data:
   target: churn               # name of the column you want to predict
   test_size: 0.2              # 20% of rows kept aside for the final exam
   stratify: true              # keep class ratio same in train/test (classification only)
-  drop_columns: [customer_id] # ID / useless / leaky columns to remove
+  drop_columns: []            # ID / useless / leaky columns to remove, e.g. [customer_id]
   drop_duplicates: true       # remove exact duplicate rows
-  split: random               # random | group | time   (README 6.2b)
+  drop_ids: true              # leave out ID columns (customer_id, codes): the model would memorise them
+  split: random               # random | group | time   (docs/REFERENCE.md 6.2b)
                               #   group: all rows of one group_column value go to train OR test
                               #   time:  oldest rows train, newest rows test
   group_column: null          # e.g. customer_id   (needed when split: group)
   time_column: null           # e.g. order_date    (needed when split: time)
+  dayfirst: false             # dates like 03/04/2024: true = 3 April, false = 4 March (also forecasts, joins)
   leakage_check: warn         # warn | drop | off  - flags columns that alone give away the answer
   leakage_threshold: 0.98     # flag a column if it alone scores AUC / R2 >= this
   free_text: drop             # drop | use | keep - long sentence columns (comments, descriptions)
                               #   drop: remove them, use: turn into word counts (TF-IDF), keep: treat as categories
   sample_rows: null           # e.g. 20000 = quick first look on a random sample; null = all rows
-  joins: []                   # columns from other files, matched on key columns (README 6.2d), e.g.
+  joins: []                   # columns from other files, matched on key columns (docs/REFERENCE.md 6.2c), e.g.
                               #   - {path: data/raw/stores.csv, on: [store_nbr], columns: [city, cluster]}
                               #   - {path: data/raw/oil.csv, on: [date], fill: ffill}
-  sensitive_columns: []       # e.g. [gender, age]: test scores per group (fairness report, README 6.2c)
+  sensitive_columns: []       # e.g. [gender, age]: test scores per group (fairness report, docs/REFERENCE.md 6.2)
                               #   reported even if the column is in drop_columns (not a model input)
 
 # ---------------------------------------------------------------------
@@ -38,8 +40,11 @@ data:
 preprocess:
   # --- missing values ---
   imputation_type: simple           # simple | iterative | null (null = do nothing)
-  numeric_imputation: mean          # mean | median | mode | knn | drop | zero | <number>
+  numeric_imputation: median        # median | mean | mode | knn | drop | zero | <number> (median: robust to odd values)
   categorical_imputation: mode      # mode | drop | <text value>
+
+  # --- target (regression only; ignored for classification) ---
+  transform_target: false           # reshape a long-tailed target (prices) before training
 
   # --- categorical encoding ---
   max_encoding_ohe: 25              # one-hot if a column has <= 25 unique values, else target encoding
@@ -74,10 +79,10 @@ preprocess:
 compare:
   models: [lr, dt, rf, et, lightgbm]  # which models to try. null = try ALL models
   exclude: []                         # models to skip (used when models is null)
-  model_params: {}                    # OPTIONAL fixed settings per model (README 6.5b), e.g.
+  model_params: {}                    # OPTIONAL fixed settings per model (docs/REFERENCE.md 6.5b), e.g.
                                       #   rf: {n_estimators: 500, max_depth: 10}
                                       #   lightgbm: {learning_rate: 0.05, num_leaves: 63}
-  sort_metric: F1                     # metric that picks the winner (see README 6.4)
+  sort_metric: F1                     # metric that picks the winner (see docs/REFERENCE.md 6.4)
   fold: 5                             # cross-validation folds
   budget_time: null                   # minutes; stop comparing after this. null = no limit
 
@@ -95,20 +100,20 @@ ensemble:
   method: none                        # none | blend | stack | bagging | boosting
   top_n: 3                            # how many top models to combine (blend/stack)
 
-threshold:                            # yes/no cut-off, two-class problems only (README 6.6b)
+threshold:                            # yes/no cut-off, two-class problems only (docs/REFERENCE.md 6.6b)
   optimize: true                      # find the best cut-off instead of always using 50%
   metric: auto                        # auto | F1 | F2 | F0.5 | MCC | Kappa | Accuracy | Balanced Accuracy
                                       #   F2 = missing a case is worse, F0.5 = false alarms are worse
   value: null                         # set your own cut-off (e.g. 0.3); overrides optimize
   max_rows: 100000                    # rows used for the search (keeps big data fast)
 
-forecast:                             # only used when base.task: forecast (README 6.9)
+forecast:                             # only used when base.task: forecast (docs/REFERENCE.md 6.9)
   time_column: null                   # the date / time column, e.g. date
   id_column: null                     # several series in one file (e.g. store_id), or a list for one series
                                       #   per combination (e.g. [store_nbr, family]); null = one series
   horizon: 14                         # how many steps ahead to forecast (days if the data is daily)
   freq: null                          # D daily | W weekly | MS monthly | h hourly ... null = detect
-  models: [seasonal_naive, ets, lightgbm, chronos_bolt_small, timesfm3]
+  models: [seasonal_naive, ets, lightgbm, chronos_bolt_small]   # timesfm3: non-commercial use only (see docs/THIRD_PARTY.md)
   metric: MASE                        # MASE | MAE | RMSE | RMSLE | MAPE | WQL - picks the winner on backtests
   covariates: []                      # number columns known in advance (planned price, holiday 0/1)
   aggregate: mean                     # mean | sum | last - when several rows share a series and time step
@@ -117,4 +122,4 @@ forecast:                             # only used when base.task: forecast (READ
   time_limit: null                    # minutes for the whole race; null = no limit
 
 reports:
-  plots: [feature, confusion_matrix]  # saved to reports/plots/ (see README 6.7)
+  plots: [feature, confusion_matrix]  # saved to reports/plots/ (see docs/REFERENCE.md 6.8)

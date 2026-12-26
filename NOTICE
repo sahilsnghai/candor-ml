@@ -1,0 +1,7 @@
+candor-ml
+Copyright 2026 Sahil Singhai Jain
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It uses, but does not include, third-party libraries and pretrained models that are
+installed or downloaded separately and keep their own licenses. See docs/THIRD_PARTY.md.

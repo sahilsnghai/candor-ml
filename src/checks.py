@@ -11,12 +11,16 @@ Nothing in here imports PyCaret, so it is fast to import and easy to test.
 - feature_schema()       records the columns, types and normal values a model was trained on
 - check_columns()        compares new data to that schema before predicting
 - drift_report()         warns when new data looks very different from the training data
+- unusual_rows()         which rows have values the model never saw (per-row drift flag)
+- id_columns()           columns that identify a row (customer_id, codes): not model inputs
 - bootstrap_ci()         confidence range for a test score
 - data_quality()         plain-English data report after upload (duplicates, gaps, outliers, ...)
 - group_report()         test scores per group of a sensitive column (fairness)
 - apply_joins()          adds columns from other files (holidays, prices, store details) by matching key columns
 """
 import warnings
+
+import re
 
 import numpy as np
 import pandas as pd
@@ -84,18 +88,44 @@ def find_free_text(df: pd.DataFrame, columns=None, min_length: int = 30, min_wor
 # =====================================================================
 # Train / test split
 # =====================================================================
-def parse_time(s: pd.Series) -> pd.Series:
-    """Numbers (years, epoch seconds) are used as they are; anything else is parsed as a date."""
+MAX_BAD_DATES = 0.05   # more unreadable dates than this stops the run (DATA-1)
+
+
+def parse_time(s: pd.Series, dayfirst: bool = False) -> pd.Series:
+    """Numbers (years, epoch seconds) are used as they are; anything else is parsed as a date. Unreadable values
+    become NaT. Several formats in one column are fine (2024-01-08, 01/09/2024, Jan 10 2024): pandas guesses ONE
+    format from the first value, so values that don't fit it are read again one by one (DATA-1). Doing that only
+    for the misfits keeps big files fast. dayfirst: 03/04/2024 = 3 April instead of 4 March."""
     if pd.api.types.is_numeric_dtype(s):
         return s.astype(float)
-    with warnings.catch_warnings():   # mixed formats are fine; unreadable values become NaT
+    with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
-        return pd.to_datetime(s, errors="coerce")
+        out = pd.to_datetime(s, errors="coerce", dayfirst=dayfirst)
+        retry = out.isna() & s.notna() & (s.astype(str).str.strip() != "")
+        if retry.any():
+            out = out.copy()
+            out[retry] = pd.to_datetime(s[retry].astype(str), errors="coerce", format="mixed", dayfirst=dayfirst)
+    return out
+
+
+def read_dates(s: pd.Series, column: str, dayfirst: bool = False, max_bad: float = MAX_BAD_DATES) -> pd.Series:
+    """parse_time, but stops with a plain message when more than max_bad of the non-empty values can't be read:
+    quietly dropping them could throw away most of the data."""
+    t = parse_time(s, dayfirst=dayfirst)
+    filled = s.notna() & (s.astype(str).str.strip() != "")
+    bad = filled & t.isna()
+    n_bad, n = int(bad.sum()), int(filled.sum())
+    if n and n_bad / n > max_bad:
+        examples = list(s[bad].astype(str).unique()[:3])
+        raise ValueError(f"'{column}': {n_bad} of {n} values ({n_bad / n:.0%}) could not be read as dates, "
+                         f"e.g. {examples}. Fix them in the file (or empty them). If your dates are written day "
+                         "first (31/12/2024), set data.dayfirst: true")
+    return t
 
 
 def split_data(df: pd.DataFrame, target: str, task: str, method: str = "random",
                test_size: float = 0.2, random_state: int = 42, stratify: bool = True,
-               group_column: str = None, time_column: str = None):
+               group_column: str = None, time_column: str = None, dayfirst: bool = False):
     """
     Returns (train, test, notes).
 
@@ -127,7 +157,7 @@ def split_data(df: pd.DataFrame, target: str, task: str, method: str = "random",
     if method == "time":
         if time_column not in df.columns:
             raise ValueError(f"data.time_column '{time_column}' not found")
-        t = parse_time(df[time_column])
+        t = read_dates(df[time_column], time_column, dayfirst=dayfirst)
         bad = int(t.isna().sum())
         if bad == len(df):
             raise ValueError(f"data.time_column '{time_column}' could not be read as dates or numbers")
@@ -135,11 +165,22 @@ def split_data(df: pd.DataFrame, target: str, task: str, method: str = "random",
             notes.append(f"removed {bad} rows whose '{time_column}' could not be read as a date")
             df, t = df[t.notna()], t[t.notna()]
         order = np.argsort(t.values, kind="stable")
-        df = df.iloc[order]
+        df, t = df.iloc[order], t.iloc[order]
+        if t.nunique() < 2:
+            raise ValueError(f"data.time_column '{time_column}' needs at least 2 different dates to split by time")
+        # cut BETWEEN two dates, never inside one (DATA-3): every row of the cut date goes to the test part,
+        # so "train is everything before X" is true; if that would leave no training rows, cut one date later
         n_test = max(1, int(round(len(df) * test_size)))
-        train, test = df.iloc[:-n_test], df.iloc[-n_test:]
-        cut = t.iloc[order].iloc[-n_test]
+        cut = t.iloc[-n_test]
+        if (t < cut).sum() == 0:
+            cut = t[t > cut].min()
+        is_test = (t >= cut).values
+        train, test = df[~is_test], df[is_test]
         notes.append(f"time split on '{time_column}': train is everything before {cut}, test is from {cut} on")
+        share = len(test) / len(df)
+        if abs(share - test_size) >= 0.01:
+            notes.append(f"test share is {share:.0%} instead of {test_size:.0%}: rows with the same date are kept "
+                         "together (all in train or all in test)")
         return train, test, notes
 
     strat = None
@@ -150,6 +191,53 @@ def split_data(df: pd.DataFrame, target: str, task: str, method: str = "random",
             notes.append("a class has <2 rows, stratify turned off")
     train, test = train_test_split(df, test_size=test_size, random_state=random_state, stratify=strat)
     return train, test, notes
+
+
+# =====================================================================
+# Data problems the settings check can't see (VAL-1)
+# =====================================================================
+def data_errors(df: pd.DataFrame, target: str, task: str, group_column: str = None, folds: int = 5,
+                test_size: float = 0.2) -> list:
+    """Problems with THIS file for these settings, found before training (each says what to change).
+    Checked by the API before a job starts and by ingest (CLI)."""
+    errors = []
+    if target in df.columns:
+        y = df[target].dropna()
+        y = y[y.astype(str).str.strip() != ""]
+        if y.empty:
+            errors.append(f"'{target}' is empty in every row, so there is nothing to learn. "
+                          "Choose the column you want to predict, or fill it in the file.")
+        elif task == "classification" and y.nunique() < 2:
+            errors.append(f"'{target}' has only one answer ({str(y.iloc[0])!r}) in every row. A model needs at "
+                          "least two different answers to learn from: check the file, or pick another column.")
+    if group_column and group_column in df.columns:
+        n = int(df[group_column].nunique(dropna=False))
+        train_groups = n - max(1, int(np.ceil(test_size * n)))
+        if train_groups < folds:
+            errors.append(f"'{group_column}' has only {n} different values (groups). With a group split about "
+                          f"{max(train_groups, 0)} of them stay for training, but cross-validation needs at least "
+                          f"{folds} (compare.fold). Lower compare.fold to {max(2, train_groups)}, use a column with "
+                          "more groups, or use split: random.")
+    return errors
+
+
+def no_model_message(failures: dict) -> str:
+    """What to say when every model failed (instead of 'Check the log above'): the cause, in plain words."""
+    first_model, first = next(iter(failures.items()), ("", "no model was tried"))
+    text = " ".join(failures.values()).lower()
+    if "nan" in text or "missing" in text:
+        why = ("A column still has empty values that the models can't handle. Keep preprocess.imputation_type "
+               "on simple (it fills empty cells), or remove the column.")
+    elif "could not convert string" in text or "dtype" in text:
+        why = "A column has text where numbers are expected. Check the column types in the data report."
+    elif "n_splits" in text or "fold" in text or "members" in text:
+        why = "There are too few rows (or groups) of some answer for the number of folds. Lower compare.fold."
+    elif "memory" in text:
+        why = "The computer ran out of memory. Try data.sample_rows or fewer / smaller models."
+    else:
+        why = "See the first error below; the technical log has the details."
+    return (f"None of the chosen models {list(failures)} could be trained. {why} "
+            f"First error ({first_model}): {first}")
 
 
 # =====================================================================
@@ -268,6 +356,48 @@ def _score_at(metric: str, y: np.ndarray, pred: np.ndarray) -> float:
     raise ValueError(f"unknown threshold metric '{metric}'")
 
 
+def _scores_on_grid(metric: str, y: np.ndarray, p: np.ndarray, grid: np.ndarray) -> np.ndarray:
+    """The score of every cut-off in `grid` at once (same numbers as _score_at, cut-off by cut-off), from the
+    confusion counts. Fast enough to repeat the whole search hundreds of times (ML-3)."""
+    y = np.asarray(y).astype(int)
+    order = np.sort(np.asarray(p, dtype=float))
+    pos_sorted = np.sort(np.asarray(p, dtype=float)[y == 1])
+    n, P = len(y), int(y.sum())
+    N = n - P
+    # predicted yes = p >= t
+    pred_yes = n - np.searchsorted(order, grid, side="left")
+    tp = P - np.searchsorted(pos_sorted, grid, side="left")
+    fp = pred_yes - tp
+    fn, tn = P - tp, N - fp
+    tp, fp, fn, tn = (x.astype(float) for x in (tp, fp, fn, tn))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        prec = np.where(tp + fp > 0, tp / (tp + fp), 0.0)
+        rec = np.where(P > 0, tp / max(P, 1), 0.0)
+
+        def fbeta(b):
+            d = b * b * prec + rec
+            return np.where(d > 0, (1 + b * b) * prec * rec / np.where(d > 0, d, 1), 0.0)
+        if metric == "F1":
+            return fbeta(1.0)
+        if metric == "F2":
+            return fbeta(2.0)
+        if metric == "F0.5":
+            return fbeta(0.5)
+        if metric == "Accuracy":
+            return (tp + tn) / n
+        if metric == "Balanced Accuracy":
+            spec = np.where(N > 0, tn / max(N, 1), 0.0)
+            return (rec + spec) / 2 if N and P else np.where(P, rec, spec)
+        if metric == "MCC":
+            den = np.sqrt((tp + fp) * (tp + fn) * (tn + fp) * (tn + fn))
+            return np.where(den > 0, (tp * tn - fp * fn) / np.where(den > 0, den, 1), 0.0)
+        if metric == "Kappa":
+            po = (tp + tn) / n
+            pe = ((tp + fp) * (tp + fn) + (fn + tn) * (fp + tn)) / (n * n)
+            return np.where(pe < 1, (po - pe) / np.where(pe < 1, 1 - pe, 1), 0.0)
+    raise ValueError(f"unknown threshold metric '{metric}'")
+
+
 def resolve_threshold_metric(metric: str, sort_metric: str) -> str:
     """'auto' follows the score that picks the winner:
     Recall (missing a case is worse) -> F2, Precision (false alarms are worse) -> F0.5,
@@ -289,7 +419,7 @@ def best_threshold(y_true, proba, metric: str = "F1", grid=None, tolerance: floa
     y = np.asarray(y_true).astype(int)
     p = np.asarray(proba, dtype=float)
     grid = np.round(np.arange(0.01, 1.0, 0.01), 2) if grid is None else np.asarray(grid)
-    scores = np.array([_score_at(metric, y, (p >= t).astype(int)) for t in grid])
+    scores = _scores_on_grid(metric, y, p, grid)
     best = scores.max()
     candidates = grid[np.isclose(scores, best)]
     thr = float(candidates[np.argmin(np.abs(candidates - 0.5))])
@@ -312,10 +442,64 @@ def best_threshold(y_true, proba, metric: str = "F1", grid=None, tolerance: floa
     }
 
 
+GRID = np.round(np.arange(0.01, 1.0, 0.01), 2)
+# Choosing a cut-off must beat 50% on held-out halves in this share of tries. Set from simulations (60 seeds,
+# 500 rows): with no skill (MCC) 0.8 moves the cut-off in 6 of 60 seeds (0.9: 1), with weak real skill in 45 of 60
+# (0.9: 36); credit-card fraud (0.17% positives, a large real gain) scores 0.83. Halves have half the cases,
+# so a bar of 0.9 was too strict for rare answers.
+MIN_GAIN_SHARE = 0.8
+
+
+def crossfit_gain_share(y_true, proba, metric: str = "F1", repeats: int = 50, seed: int = 42) -> float:
+    """How often does CHOOSING a cut-off pay off on rows that did not choose it? (ML-3)
+    The out-of-fold rows are split in random halves (keeping the share of 'yes'); the best cut-off is chosen on one
+    half and scored against 50% on the other, both ways, `repeats` times. Returns the share of wins.
+    Unlike re-sampling the rows that chose the cut-off, this can't be fooled by a lucky cut-off: on data without
+    a real gain it wins about half the time, not 9 in 10."""
+    y = np.asarray(y_true).astype(int)
+    p = np.asarray(proba, dtype=float)
+    rng = np.random.RandomState(seed)
+    pos, neg = np.where(y == 1)[0], np.where(y == 0)[0]
+    wins = tries = 0
+    for _ in range(repeats):
+        a = np.concatenate([rng.permutation(pos)[: len(pos) // 2], rng.permutation(neg)[: len(neg) // 2]])
+        half = np.zeros(len(y), bool)
+        half[a] = True
+        for fit, hold in ((half, ~half), (~half, half)):
+            sc = _scores_on_grid(metric, y[fit], p[fit], GRID)
+            best = GRID[np.isclose(sc, sc.max())]
+            t = best[np.argmin(np.abs(best - 0.5))]
+            h = _scores_on_grid(metric, y[hold], p[hold], np.array([t, 0.5]))
+            wins += bool(h[0] > h[1])
+            tries += 1
+    return round(wins / tries, 3)
+
+
+def choose_cutoff(y_true, proba, metric: str = "F1", seed: int = 42) -> dict:
+    """The cut-off decision on out-of-fold chances of the TRAINING rows. The best cut-off is used only when it
+    beats 50% by more than 0.005, 50% is not itself near-best, and choosing a cut-off beats 50% on held-out
+    halves in at least MIN_GAIN_SHARE (80%) of tries (crossfit_gain_share). Returns best_threshold()'s dict plus
+    threshold (the one to use), best_found, gain_share, source."""
+    res = best_threshold(y_true, proba, metric=metric)
+    near_best = res["good_range"][0] <= 0.5 <= res["good_range"][1]
+    use, gain_share = res["score"] > res["default_score"] + 0.005 and not near_best, None
+    if use:
+        gain_share = crossfit_gain_share(y_true, proba, metric, seed=seed)
+        use = gain_share >= MIN_GAIN_SHARE
+    source = ("optimized on training data (cross-validation, checked on held-out halves)" if use
+              else "kept 50%: it scores almost as well as the best cut-off" if near_best
+              else "kept 50%: moving it did not help" if gain_share is None
+              else f"kept 50%: a cut-off chosen on half the rows beat 50% on the other half in only "
+                   f"{gain_share:.0%} of tries (needs {MIN_GAIN_SHARE:.0%})")
+    return {**res, "threshold": res["threshold"] if use else 0.5, "best_found": res["threshold"],
+            "gain_share": gain_share, "source": source}
+
+
 def threshold_gain_share(y_true, proba, threshold: float, metric: str = "F1", n: int = 200,
                          seed: int = 42) -> float:
     """Share of random resamples of the rows in which `threshold` beats the plain 50% cut-off.
-    On small data a cut-off can win by luck; 0.9 means it won in 9 of 10 resamples."""
+    Kept for reference only: the same rows chose the cut-off, so this is optimistic (ML-3); train.py uses
+    choose_cutoff() / crossfit_gain_share()."""
     y = np.asarray(y_true).astype(int)
     p = np.asarray(proba, dtype=float)
     rng = np.random.RandomState(seed)
@@ -325,6 +509,94 @@ def threshold_gain_share(y_true, proba, threshold: float, metric: str = "F1", n:
         yi, pi = y[idx], p[idx]
         wins += _score_at(metric, yi, (pi >= threshold).astype(int)) > _score_at(metric, yi, (pi >= 0.5).astype(int))
     return round(wins / n, 3)
+
+
+# =====================================================================
+# Exam scores (classification)
+# =====================================================================
+def classification_scores(y_true, y_pred, pos=None) -> dict:
+    """Test scores for a classifier. pos given (two answers): precision / recall / F1 of that answer.
+    Otherwise (3+ answers) they are averaged over the answers WEIGHTED by how common each is, so a rare answer
+    hardly counts; f1_macro gives every answer the same weight (ML-2), so a rare answer the model never
+    predicts pulls it down."""
+    avg = "binary" if pos is not None else "weighted"
+    kw = dict(average=avg, zero_division=0, **({"pos_label": pos} if pos is not None else {}))
+    out = {"accuracy": metrics.accuracy_score(y_true, y_pred),
+           "precision": metrics.precision_score(y_true, y_pred, **kw),
+           "recall": metrics.recall_score(y_true, y_pred, **kw),
+           "f1": metrics.f1_score(y_true, y_pred, **kw),
+           "f1_macro": metrics.f1_score(y_true, y_pred, average="macro", zero_division=0)}
+    return {k: round(float(v), 4) for k, v in out.items()}
+
+
+# =====================================================================
+# Skill: does the model beat guessing? (ML-1)
+# =====================================================================
+LOWER_BETTER = {"MAE", "MSE", "RMSE", "RMSLE", "MAPE"}
+SKILL_MARGIN = 0.02
+
+
+def skill_check(task: str, winner: dict, dummy: dict, sort_metric: str) -> dict:
+    """Compares the winner's cross-validation scores (training rows) with those of the dummy model: one that always
+    gives the most common answer (classification) or the average (regression). A model that doesn't clearly beat
+    it has learned nothing useful, however good its F1 or accuracy looks.
+    Returns {beats_dummy, dummy, warning}."""
+    if not dummy:
+        return {"beats_dummy": True, "dummy": None, "warning": None}
+    reasons = []
+    if task == "classification" and winner.get("AUC") is not None and dummy.get("AUC") is not None:
+        if winner["AUC"] < max(dummy["AUC"], 0.5) + SKILL_MARGIN:
+            reasons.append(f"AUC {winner['AUC']:.2f} vs {max(dummy['AUC'], 0.5):.2f}")
+    if task == "regression" and winner.get("R2") is not None and dummy.get("R2") is not None:
+        if winner["R2"] < max(dummy["R2"], 0.0) + SKILL_MARGIN:
+            reasons.append(f"R2 {winner['R2']:.3f} vs {dummy['R2']:.3f}")
+    a, b = winner.get(sort_metric), dummy.get(sort_metric)
+    if a is not None and b is not None and not reasons:
+        worse = a > b * (1 - SKILL_MARGIN) if sort_metric in LOWER_BETTER else a < b + SKILL_MARGIN / 2
+        if worse:
+            reasons.append(f"{sort_metric} {a:g} vs {b:g}")
+    if not reasons:
+        return {"beats_dummy": True, "dummy": dummy, "warning": None}
+    what = "always gives the most common answer" if task == "classification" else "always predicts the average"
+    return {"beats_dummy": False, "dummy": dummy, "warning": (
+        f"The best model does not clearly beat a 'model' that {what} (cross-validation on the training rows: "
+        f"{'; '.join(reasons)}). Its answers are close to a guess, however good other scores look. Check that the "
+        "columns can really tell the answers apart, that the target column is right, and that there are enough "
+        "rows. Don't use this model for decisions." + (" The yes/no cut-off was kept at 50%."
+                                                       if task == "classification" else ""))}
+
+
+def exam_skill_warnings(auc_ci=None, share_flagged: float = None, actual_rate: float = None,
+                        positive: str = "yes") -> list:
+    """Warnings from the final exam (two-class): the AUC range includes 0.5 (could be a coin flip), or the model
+    says the positive answer for almost every row (an 'everyone is yes' model can still show a fair F1)."""
+    out = []
+    if auc_ci and auc_ci[0] <= 0.5:
+        out.append(f"The exam AUC could be as low as {auc_ci[0]:.2f} (95% range {auc_ci[0]:.2f} to {auc_ci[1]:.2f}), "
+                   "which includes 0.5 = a coin flip. The exam can't show that this model is better than guessing.")
+    if share_flagged is not None and share_flagged > 0.95 and (actual_rate is None or actual_rate < 0.9):
+        out.append(f"The model says '{positive}' for {share_flagged:.0%} of the exam rows, while only "
+                   f"{actual_rate:.0%} really are. It barely tells rows apart; precision and F1 then mostly reflect "
+                   f"how common '{positive}' is.")
+    return out
+
+
+MIN_EXAM_ROWS, MIN_EXAM_CASES = 30, 10
+
+
+def small_exam_warnings(n_rows: int, class_counts: dict = None) -> list:
+    """EXAM-3: an exam this small can't be trusted (2 rows gave AUC 1.0 / F1 0.0 in the review, with no warning)."""
+    out = []
+    if n_rows < MIN_EXAM_ROWS:
+        out.append(f"The exam has only {n_rows} rows, too small to trust: its scores (and their likely ranges) could "
+                   f"be far off by luck. Use more data or a larger test_size (aim for at least {MIN_EXAM_ROWS} rows).")
+    elif class_counts and len(class_counts) >= 2:
+        rare, count = min(class_counts.items(), key=lambda kv: kv[1])
+        if count < MIN_EXAM_CASES:
+            out.append(f"The exam has only {count} '{rare}' rows, too small to trust the scores for '{rare}' "
+                       f"(recall, precision, F1 could be far off by luck). Aim for at least {MIN_EXAM_CASES}: "
+                       "more data or a larger test_size.")
+    return out
 
 
 # =====================================================================
@@ -437,17 +709,66 @@ def drift_report(df: pd.DataFrame, schema: list, warn_share: float = 0.05) -> li
     return notes
 
 
+ID_NAME = re.compile(r"(^id$|_id$|^id_|uuid|^index$|phone|email|^name$)", re.I)
+
+
+def looks_like_id(s: pd.Series, name) -> bool:
+    """An ID: named like one, or a CODE (one word, no spaces) that is different in every row. A whole number that
+    is unique in every row can be a real measurement (house size on a small file), so it doesn't count (DATA-5);
+    nor do phrases and sentences (those are free text, see find_free_text)."""
+    n = len(s)
+    if ID_NAME.search(str(name)):
+        return True
+    if n <= 20 or s.nunique() != n or pd.api.types.is_numeric_dtype(s):
+        return False
+    return bool((~s.dropna().astype(str).str.contains(r"\s")).mean() >= 0.9)
+
+
+def id_columns(df: pd.DataFrame, columns) -> list:
+    """ML-8: columns that identify a row instead of describing it. As model inputs they let the model memorise
+    the training rows, which hurts real predictions. Decide on the training rows only."""
+    return [c for c in columns if looks_like_id(df[c], c)]
+
+
+def unusual_rows(df: pd.DataFrame, schema: list) -> np.ndarray:
+    """One True/False per row: does this row have a value outside the training range, or a category never seen
+    in training? The prediction log stores this per row (REL-3), so one odd row doesn't mark its whole batch.
+    Empty values don't count (they are filled with a typical value). Columns without stats are skipped."""
+    flag = np.zeros(len(df), dtype=bool)
+    for col in schema:
+        name = col["name"]
+        if name not in df.columns:
+            continue
+        s = df[name]
+        if col["kind"] == "number" and "min" in col:
+            v = pd.to_numeric(s, errors="coerce")
+            flag |= ((v < col["min"]) | (v > col["max"])).fillna(False).to_numpy()
+        elif col["kind"] == "text" and "values" in col:
+            flag |= (s.notna() & ~s.astype(str).isin(set(col["values"]))).to_numpy()
+    return flag
+
+
 # =====================================================================
 # Confidence range for a test score
 # =====================================================================
-def bootstrap_ci(score_fn, y_true, y_pred, n: int = 500, seed: int = 42, level: float = 0.95):
+def bootstrap_ci(score_fn, y_true, y_pred, n: int = 500, seed: int = 42, level: float = 0.95, groups=None):
     """Re-scores the test set on n random resamples. Returns (low, high), or None if impossible.
-    A wide range means the test set is too small to tell close models apart."""
+    A wide range means the test set is too small to tell close models apart.
+    groups: re-sample whole groups (customers of a group split, series of a forecast) instead of single rows.
+    Rows of one group tend to be right or wrong together, so treating them as independent makes the range
+    too narrow (ML-4)."""
     y_true, y_pred = np.asarray(y_true), np.asarray(y_pred)
     rng = np.random.RandomState(seed)
+    members = None
+    if groups is not None:
+        codes, uniq = pd.factorize(pd.Series(np.asarray(groups)).astype(str))
+        members = [np.where(codes == k)[0] for k in range(len(uniq))]
     vals = []
     for _ in range(n):
-        idx = rng.randint(0, len(y_true), len(y_true))
+        if members is not None:
+            idx = np.concatenate([members[k] for k in rng.randint(0, len(members), len(members))])
+        else:
+            idx = rng.randint(0, len(y_true), len(y_true))
         try:
             vals.append(score_fn(y_true[idx], y_pred[idx]))
         except ValueError:
@@ -676,6 +997,8 @@ def join_errors(joins) -> list:
             errors.append(f"data.joins #{i}: duplicates must be one of {list(JOIN_DUPLICATES)}")
         if j.get("fill", "none") not in JOIN_FILLS:
             errors.append(f"data.joins #{i}: fill must be one of {list(JOIN_FILLS)}")
+        if not isinstance(j.get("known_in_advance", False), bool):
+            errors.append(f"data.joins #{i}: known_in_advance must be true or false")
         if j.get("where") is not None and not isinstance(j.get("where"), dict):
             errors.append(f"data.joins #{i}: where must look like {{locale: National}} (column: value)")
         for k in ("columns",):
@@ -684,12 +1007,73 @@ def join_errors(joins) -> list:
     return errors
 
 
+def joined_columns_static(joins) -> dict:
+    """{column: known_in_advance} for the columns a join is known to add without reading its file
+    (columns listed in `columns`, the indicator, the count). Used by the settings check."""
+    out = {}
+    for j in normalize_joins(joins) or []:
+        if not isinstance(j, dict):
+            continue
+        prefix, known = j.get("prefix") or "", j.get("known_in_advance") is True
+        cols = ["count"] if j.get("duplicates") == "count" else list(j.get("columns") or [])
+        for c in cols:
+            out[f"{prefix}{c}"] = known
+        if j.get("indicator"):
+            out[j["indicator"]] = known
+    return out
+
+
 def _same(series: pd.Series, value) -> pd.Series:
     """Equality that ignores type and case: True == 'true' == 'True', 5 == '5'."""
     return series.astype(str).str.strip().str.lower() == str(value).strip().lower()
 
 
-def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None) -> pd.DataFrame:
+def _order_key(right: pd.DataFrame, on: list, i: int, dayfirst: bool = False) -> str:
+    """The matching column that gives the order for fill: ffill: a date column if there is one, else a number."""
+    dates = [k for k in on if not pd.api.types.is_numeric_dtype(right[k])
+             and parse_time(right[k], dayfirst).notna().mean() > 0.9]
+    numbers = [k for k in on if pd.api.types.is_numeric_dtype(right[k])]
+    if dates or numbers:
+        return (dates or numbers)[-1]
+    raise ValueError(f"data.joins #{i}: fill: ffill needs a date (or number) among the matching columns {on}, "
+                     "to know which value came last. Use fill: zero or none instead")
+
+
+def _fill_as_of(out: pd.DataFrame, values: pd.DataFrame, on: list, cols: list, name: str, i: int,
+                notes: list, dayfirst: bool = False) -> pd.DataFrame:
+    """fill: ffill. Each row gets the other file's last non-empty value at or before its own date (per value of the
+    other matching columns, e.g. per store). Only the other file is used, never other rows of your table, so the
+    exam rows can't change the training rows (CLAUDE.md rule 2), and prediction gets exactly the same values.
+    Dates are compared as dates, not text (1/10 comes after 1/9), and nothing is filled backwards: rows before the
+    first known value stay empty (DATA-2)."""
+    order = _order_key(values, on, i, dayfirst)
+    by = [k for k in on if k != order]
+    lt, rt = parse_time(out[order], dayfirst), parse_time(values[order], dayfirst)
+    if pd.api.types.is_numeric_dtype(lt) != pd.api.types.is_numeric_dtype(rt):
+        raise ValueError(f"data.joins #{i}: '{order}' is a date in one file and a number in the other")
+    left = pd.DataFrame({"__t": lt.values, "__row": np.arange(len(out))})
+    for b in by:
+        left[f"__by_{b}"] = out[b].astype(str).str.strip().values
+    left = left[left["__t"].notna()].sort_values("__t", kind="stable")
+    before = 0
+    for c in cols:
+        r = pd.DataFrame({"__t": rt.values, c: values[c].values})
+        for b in by:
+            r[f"__by_{b}"] = values[b].astype(str).str.strip().values
+        r = r.dropna(subset=["__t", c]).sort_values("__t", kind="stable")
+        m = pd.merge_asof(left, r, on="__t", by=[f"__by_{b}" for b in by] or None, direction="backward")
+        filled = out[c].copy()
+        filled.iloc[m["__row"].values] = m[c].values
+        before = max(before, int(filled.iloc[left["__row"].values].isna().sum()))
+        out[c] = filled
+    if before:
+        notes.append(f"{name}: {before} row(s) come before the first known value and stay empty "
+                     "(fill: ffill never copies a later value back)")
+    return out
+
+
+def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None, dayfirst: bool = False,
+                added: dict = None) -> pd.DataFrame:
     """
     Adds columns from other CSV files by matching key columns, one file after another (a "left join":
     every row of your table stays, and gets the matching values, or empty if there is no match).
@@ -699,11 +1083,15 @@ def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None
     - where:      keep only matching rows of the other file first (e.g. only national holidays)
     - duplicates: what to do when the other file has several rows for one key (e.g. two holidays on one day);
                   'error' (default) stops with an explanation, because silently picking one hides a decision
-    - fill:       ffill = carry the last known value forward (prices missing on weekends), zero = 0
+    - fill:       ffill = the other file's last known value on or before each row's date (prices missing on
+                  weekends; leading gaps stay empty), zero = 0
+    - known_in_advance: forecasts only; true = these values are also known for the future (holidays, planned
+                  promotions). Recorded in `added` ({new column: known_in_advance}) when given.
     Raises ValueError with a plain-English message.
     """
     from pathlib import Path
     notes = notes if notes is not None else []
+    added = added if added is not None else {}
     for i, j in enumerate(normalize_joins(joins) or [], 1):
         path = Path(j["path"])
         if not path.is_absolute() and base_dir is not None:
@@ -765,6 +1153,7 @@ def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None
             new_cols.append(j["indicator"])
         # match keys as text (5 == "5", dates read the same way on both sides), keep the original key columns
         keys = [f"__key_{k}" for k in on]
+        values = right[on + [rename.get(c, c) for c in cols]].copy()   # for fill: ffill (as of a date)
         left = df.assign(**{kk: df[k].astype(str).str.strip() for kk, k in zip(keys, on)})
         right = right.assign(**{kk: right[k].astype(str).str.strip() for kk, k in zip(keys, on)}).drop(columns=on)
         out = left.merge(right, on=keys, how=j.get("how", "left"), validate="many_to_one").drop(columns=keys)
@@ -775,9 +1164,9 @@ def apply_joins(df: pd.DataFrame, joins: list, base_dir=None, notes: list = None
         fill = j.get("fill", "none")
         if fill == "zero":
             out[new_cols] = out[new_cols].fillna(0)
-        elif fill == "ffill":   # in key order (e.g. by date): weekend prices take Friday's value
-            order = out.sort_values(on, kind="stable").index
-            out.loc[order, new_cols] = out.loc[order, new_cols].ffill().bfill().values
+        elif fill == "ffill":   # the other file's last known value on or before each row's date
+            out = _fill_as_of(out, values, on, [rename.get(c, c) for c in cols], name, i, notes, dayfirst)
+        added.update({c: j.get("known_in_advance") is True for c in new_cols})
         notes.append(f"joined {name} on {on}: added {new_cols}; {int((~matched).sum())} of {len(out)} rows had no match"
                      + (f" (filled: {fill})" if fill != "none" else ""))
         df = out

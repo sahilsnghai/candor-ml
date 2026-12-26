@@ -52,6 +52,8 @@ except ValueError as e:
     sys.exit(2)
 for n in notes:
     print(f"note: {n}")
+if args.explain and out.attrs.get("reason_method"):   # the API tells the user how exact the reasons are (ML-7)
+    print(f"reason_method: {out.attrs['reason_method']}")
 if schema and schema.get("threshold") is not None:
     print(f"yes/no cut-off = {schema['threshold']}")
 # keep the user's original columns next to the predictions (including ones the model ignored)

@@ -18,6 +18,7 @@ Needs the optional extra:  uv sync --extra timeseries
 import json
 import os
 import shutil
+from pathlib import Path
 import time
 
 import numpy as np
@@ -28,8 +29,8 @@ os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
 os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 import pandas as pd
 
-from checks import apply_joins, bootstrap_ci, parse_time
-from utils import ROOT, fail, progress, resolved_joins
+from checks import apply_joins, bootstrap_ci, read_dates
+from utils import ROOT, exam_print, fail, progress, resolved_joins, start_exam_log
 
 ID, TS = "item_id", "timestamp"   # internal column names in data/processed/*.csv
 SINGLE = "series"                 # item_id used when there is only one series
@@ -68,6 +69,20 @@ MODELS = {
     "chronos2_small": ("Chronos2", {"model_path": "autogluon/chronos-2-small"}, "Chronos-2 small (zero-shot)"),
     "chronos2": ("Chronos2", {"model_path": "autogluon/chronos-2"}, "Chronos-2 (zero-shot)"),
     "timesfm3": ("TimesFM3", {}, "TimesFM 3 (Google, zero-shot)"),
+}
+# Hugging Face repos of the pretrained (zero-shot) models: downloaded once, then read from the local cache
+WEIGHTS = {
+    "toto2_small": "Datadog/Toto-2.0-22m", "toto2": "Datadog/Toto-2.0-313m",
+    "chronos_bolt_tiny": "autogluon/chronos-bolt-tiny", "chronos_bolt_small": "autogluon/chronos-bolt-small",
+    "chronos_bolt_base": "autogluon/chronos-bolt-base", "chronos2_small": "autogluon/chronos-2-small",
+    "chronos2": "autogluon/chronos-2", "timesfm3": "google/timesfm-3.0-pytorch",
+}
+# Models whose weights may not be used for every purpose (LIC-1). Never in the defaults; a run that uses one
+# says so with the results. Licenses checked at the source: docs/THIRD_PARTY.md
+RESTRICTED = {
+    "timesfm3": "TimesFM 3's weights are licensed by Google for non-commercial, non-production use only "
+                "(testing, research, learning). Don't use this model's forecasts for paid work or a live system. "
+                "License: https://huggingface.co/google/timesfm-3.0-pytorch/blob/main/LICENSE",
 }
 METRICS = ("MASE", "MAE", "RMSE", "RMSLE", "MAPE", "WQL")
 AGGREGATES = ("mean", "sum", "last")
@@ -111,6 +126,10 @@ def config_errors(p: dict) -> list:
         errors.append(f"{both} can't be a series column AND a column known in advance. A series column says WHICH "
                       "series a row belongs to (store, product); a known-in-advance column is a number that changes "
                       "over time (promotions, price). Remove it from one of the two lists")
+    from checks import joined_columns_static
+    bad, _ = joined_roles(cov if isinstance(cov, list) else [], joined_columns_static(p.get("data", {}).get("joins")))
+    if bad:
+        errors.append(not_known_error(bad))
     if f.get("time_column") and (f.get("time_column") in ids_ or f.get("time_column") in (cov if isinstance(cov, list) else [])):
         errors.append("the date column can't also be a series column or a column known in advance")
     if idc is not None and not (isinstance(idc, str) or (isinstance(idc, list) and all(isinstance(c, str) for c in idc))):
@@ -121,7 +140,80 @@ def config_errors(p: dict) -> list:
     return errors
 
 
-def _ag():
+NOT_KNOWN = ("{cols} {verb} from a joined file that is not marked known_in_advance, so {it} can't be a column "
+             "known in advance: the exam (and every backtest) would use the real future values, which you don't "
+             "have when you forecast (e.g. tomorrow's oil price). Remove {it} from forecast.covariates: {it} is then "
+             "used as past-only information. Mark the join known_in_advance: true (in the form: tick 'known in "
+             "advance' on the joined file) only if you really know these values ahead (holidays, planned promotions)")
+
+
+def joined_roles(covs: list, joined: dict) -> tuple:
+    """ML-6. joined = {column: known_in_advance} of the columns added by data.joins.
+    Returns (bad, past): covariates that come from a join NOT known in advance (refused), and the other joined
+    columns of such joins, which are passed to the models as past-only information."""
+    bad = [c for c in covs if c in joined and not joined[c]]
+    past = [c for c, known in joined.items() if not known and c not in covs]
+    return bad, past
+
+
+def not_known_error(bad: list) -> str:
+    one = len(bad) == 1
+    return NOT_KNOWN.format(cols=", ".join(f"'{c}'" for c in bad), it="it" if one else "they",
+                            verb="comes" if one else "come")
+
+
+def apply_model_cache_dir():
+    """model_cache_dir in configuration.json -> HF_HOME, for CLI runs and scripts too (the server sets it already)."""
+    try:
+        import settings
+        folder = settings.load()["model_cache_dir"]
+    except Exception:   # a settings problem is reported by the server / settings tools, not by a forecast run
+        folder = None
+    if folder:
+        os.environ.setdefault("HF_HOME", str(folder))
+
+
+def hf_cache_dir() -> Path:
+    """Where huggingface_hub keeps downloads (same rules as the library, without importing it: importing it
+    fixes its offline setting for the whole process)."""
+    if os.environ.get("HF_HUB_CACHE"):
+        return Path(os.environ["HF_HUB_CACHE"]).expanduser()
+    home = os.environ.get("HF_HOME") or Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "huggingface"
+    return Path(home).expanduser() / "hub"
+
+
+def hf_cached(repo: str) -> bool:
+    folder = hf_cache_dir() / f"models--{repo.replace('/', '--')}"
+    ref = folder / "refs/main"
+    snap = folder / "snapshots" / ref.read_text().strip() if ref.exists() else None
+    return bool(snap and snap.is_dir() and any(snap.iterdir()))
+
+
+def license_notes(model_ids: list) -> list:
+    return [RESTRICTED[m] for m in dict.fromkeys(model_ids) if m in RESTRICTED]
+
+
+def weights_needed(model_ids: list) -> list:
+    return list(dict.fromkeys(WEIGHTS[m] for m in model_ids if m in WEIGHTS))
+
+
+def use_cached_weights(model_ids: list) -> list:
+    """PRIV-1: when every pretrained model this run needs is already downloaded, switch the Hugging Face
+    libraries to offline mode, so the run makes no network calls at all. Returns the repos still missing
+    (those are downloaded once, from huggingface.co). Must run before AutoGluon is imported."""
+    apply_model_cache_dir()
+    missing = [r for r in weights_needed(model_ids) if not hf_cached(r)]
+    if not missing:
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    return missing
+
+
+def _ag(p: dict = None):
+    """Imports AutoGluon. p: the run's settings, so the stage can go offline first (stages pass it on first use)."""
+    missing = use_cached_weights(list(p["forecast"].get("models") or [])) if p else []
+    if missing:
+        print(f"Downloading model weights once from huggingface.co: {missing}. Later runs use the saved copy and "
+              "need no internet. To download ahead of time: python scripts/download_models.py", flush=True)
     try:
         import autogluon.timeseries as ag
         return ag
@@ -148,8 +240,9 @@ def id_columns(id_col) -> list:
     return [] if not id_col else [id_col] if isinstance(id_col, str) else list(id_col)
 
 
-def prepare(df: pd.DataFrame, p: dict, notes: list) -> pd.DataFrame:
-    """Raw table -> long format (item_id, timestamp, target, covariates), one row per series per time."""
+def prepare(df: pd.DataFrame, p: dict, notes: list, past: list = None) -> pd.DataFrame:
+    """Raw table -> long format (item_id, timestamp, target, covariates, past-only columns), one row per series per
+    time. past: number columns known only up to now (joined, not known in advance, ML-6); text ones are skipped."""
     target, time_col, id_col, covs = _cols(p)
     f = p.get("forecast") or {}
     ids = id_columns(id_col)
@@ -158,7 +251,7 @@ def prepare(df: pd.DataFrame, p: dict, notes: list) -> pd.DataFrame:
     if missing:
         raise ValueError(f"column(s) {missing} not found. Columns are: {list(df.columns)}")
     series = df[ids].astype(str).agg(" | ".join, axis=1) if ids else SINGLE
-    out = pd.DataFrame({ID: series, TS: parse_time(df[time_col])})
+    out = pd.DataFrame({ID: series, TS: read_dates(df[time_col], time_col, dayfirst=bool(p["data"].get("dayfirst")))})
     if pd.api.types.is_numeric_dtype(out[TS]):
         raise ValueError(f"forecast.time_column '{time_col}' must contain dates (e.g. 2024-03-01), not plain numbers")
     out[target] = pd.to_numeric(df[target], errors="coerce")
@@ -166,6 +259,16 @@ def prepare(df: pd.DataFrame, p: dict, notes: list) -> pd.DataFrame:
         out[c] = pd.to_numeric(df[c], errors="coerce")
         if out[c].isna().all():
             raise ValueError(f"covariate '{c}' must be a number column (e.g. price, 0/1 for holiday)")
+    text = []
+    for c in past or []:
+        v = pd.to_numeric(df[c], errors="coerce") if c in df.columns else None
+        if v is None or v.notna().sum() < 0.5 * df[c].notna().sum() or v.isna().all():
+            text.append(c)
+        else:
+            out[c] = v
+    if text:
+        notes.append(f"joined column(s) {text} are not numbers, so forecasts can't use them")
+    covs = covs + [c for c in past or [] if c not in text]   # filled the same way below
     bad = int(out[TS].isna().sum())
     if bad:
         notes.append(f"removed {bad} rows whose '{time_col}' could not be read as a date")
@@ -177,9 +280,13 @@ def prepare(df: pd.DataFrame, p: dict, notes: list) -> pd.DataFrame:
                      "(forecast.aggregate)")
         out = out.groupby([ID, TS], as_index=False).agg(how)
     out = out.sort_values([ID, TS]).reset_index(drop=True)
-    for c in covs:   # gaps in a known-in-advance column: last known value, then next, then 0
-        if out[c].isna().any():
-            out[c] = out.groupby(ID)[c].transform(lambda s: s.ffill().bfill()).fillna(0)
+    for c in covs:   # gaps in a known-in-advance column: the last known value of that series (never a later one:
+        if out[c].isna().any():   # that would copy exam-period values into training rows, EXAM-2d)
+            out[c] = out.groupby(ID)[c].ffill()
+            lead = int(out[c].isna().sum())
+            if lead:
+                notes.append(f"'{c}': {lead} empty value(s) before its first known value were set to 0")
+                out[c] = out[c].fillna(0)
     return out
 
 
@@ -245,11 +352,20 @@ def ingest(p: dict):
     df = pd.read_csv(ROOT / p["data"]["raw_path"])
     print(f"Loaded {df.shape[0]} rows x {df.shape[1]} columns from {p['data']['raw_path']}")
     notes, warnings = [], []
+    joined = {}   # column -> known in advance? (data.joins)
     try:
         if p["data"].get("joins"):
-            df = apply_joins(df, p["data"]["joins"], base_dir=ROOT, notes=notes)
+            df = apply_joins(df, p["data"]["joins"], base_dir=ROOT, notes=notes, dayfirst=bool(p["data"].get("dayfirst")),
+                             added=joined)
+        bad, past = joined_roles(covs, joined)
+        if bad:   # ML-6: never feed real future values of e.g. oil prices into the exam
+            raise ValueError(not_known_error(bad))
+        past = [c for c in past if c not in (target, time_col, *id_columns(id_col))]
         rows_before = len(df)
-        long = prepare(df, p, notes)
+        long = prepare(df, p, notes, past=past)
+        past = [c for c in past if c in long.columns]
+        if past:
+            notes.append(f"joined column(s) {past} are used as past-only information (not known in advance)")
     except ValueError as e:
         fail(str(e))
     merged = rows_before - len(long)
@@ -307,6 +423,7 @@ def ingest(p: dict):
     test.reset_index().to_csv(out / "test.csv", index=False)
     t = train.index.get_level_values(TS)
     checks = {"task": "forecast", "split": "time", "freq": freq, "horizon": h, "series": int(tsdf.num_items),
+              "past_covariates": past,
               "rows": int(len(tsdf)), "train_end": str(t.max()), "split_notes": notes + [
                   f"{tsdf.num_items} series, one value per '{freq}'. The last {h} steps of every series "
                   f"({_period(test)}) are the exam; everything before is for training"],
@@ -353,7 +470,7 @@ def friendly(ag_name: str) -> str:
 
 def train(p: dict):
     t0 = time.time()
-    ag = _ag()
+    ag = _ag(p)
     target, time_col, id_col, covs = _cols(p)
     f = p["forecast"]
     metric = f.get("metric", "MASE")
@@ -366,6 +483,9 @@ def train(p: dict):
     summary["train_rows"] = int(len(train_df))
     models = list(f["models"])
     summary["notes"] += hyperparameters_note(models)   # e.g. ets + auto_ets: the same model, raced once
+    for note in license_notes(models):                  # LIC-1: training-side information, visible while locked
+        summary["warnings"].append(note)
+        print(f"  LICENSE: {note}", flush=True)
     progress(10, f"Racing {len(models)} forecasting models on backtests")
     print(f"\n=== FORECAST: {len(models)} models, horizon {checks['horizon']}, {train_df.num_items} series ===",
           flush=True)
@@ -395,13 +515,16 @@ def train(p: dict):
     summary["winner"] = {"id": best, "name": friendly(best)}
     summary["final_model"] = friendly(best)
     summary["stages"]["compare"] = {metric: float(board.loc[best, metric])} if best in board.index else {}
+    past = list(checks.get("past_covariates") or [])
     summary["forecast"] = {"horizon": checks["horizon"], "freq": checks["freq"], "series": checks["series"],
-                           "models": models, "covariates": covs, "backtest_windows": int(f.get("backtest_windows", 2))}
+                           "models": models, "covariates": covs, "past_covariates": past,
+                           "backtest_windows": int(f.get("backtest_windows", 2))}
     json.dump({"model": friendly(best), "params": {"autogluon_name": best}}, open(reports / "best_model.json", "w"),
               indent=2)
     schema = {"task": "forecast", "target": target, "time_column": time_col, "id_column": id_col,
-              "covariates": covs, "freq": checks["freq"], "horizon": checks["horizon"], "features": [],
-              "threshold": None, "joins": resolved_joins(p["data"].get("joins"))}
+              "covariates": covs, "past_covariates": past, "freq": checks["freq"], "horizon": checks["horizon"],
+              "features": [],
+              "threshold": None, "joins": resolved_joins(p["data"].get("joins")), "dayfirst": bool(p["data"].get("dayfirst"))}
     json.dump(schema, open(ROOT / "models/schema.json", "w"), indent=2)
     (reports / "plots").mkdir(exist_ok=True)
     summary["train_seconds"] = round(time.time() - t0, 1)
@@ -412,24 +535,40 @@ def train(p: dict):
 # =====================================================================
 # Stage 3: evaluate
 # =====================================================================
-def scores(actual: np.ndarray, pred: np.ndarray, low: np.ndarray, high: np.ndarray, scale: float) -> dict:
+def per_series_mase(actual: dict, pred: dict, history: dict, season: int) -> float:
+    """MASE as AutoGluon defines it (the score that picked the winner, ML-5): for each series, its mean absolute error
+    divided by its own in-sample error of "repeat the value from one season earlier", then the average over series.
+    Constant series (that error is 0) are undefined and skipped. dicts: series -> numpy array."""
+    ratios = []
+    for item, a in actual.items():
+        h = np.asarray(history.get(item, []), float)
+        if len(h) <= season:
+            continue
+        scale = float(np.nanmean(np.abs(h[season:] - h[:-season])))
+        a, f = np.asarray(a, float), np.asarray(pred[item], float)
+        ok = ~np.isnan(a) & ~np.isnan(f)
+        if scale > 0 and ok.any():
+            ratios.append(float(np.mean(np.abs(a[ok] - f[ok]))) / scale)
+    return float(np.mean(ratios)) if ratios else float("nan")
+
+
+def scores(actual: np.ndarray, pred: np.ndarray, low: np.ndarray, high: np.ndarray) -> dict:
     err = actual - pred
     nz = np.abs(actual) > 1e-9
     out = {"mae": float(np.mean(np.abs(err))), "rmse": float(np.sqrt(np.mean(err ** 2))),
            "coverage": float(np.mean((actual >= low) & (actual <= high)))}
     if nz.any():
         out["mape"] = float(np.mean(np.abs(err[nz] / actual[nz])))
-    if scale > 0:
-        out["mase"] = float(out["mae"] / scale)
     if (actual >= 0).all():   # the Kaggle store-sales metric; forecasts below 0 count as 0
         out["rmsle"] = float(np.sqrt(np.mean((np.log1p(np.clip(pred, 0, None)) - np.log1p(actual)) ** 2)))
     return out
 
 
 def evaluate(p: dict):
-    ag = _ag()
+    ag = _ag(p)
     target, _, _, covs = _cols(p)
     progress(90, "Final exam: forecasting the held-out steps")
+    start_exam_log()
     checks = json.load(open(ROOT / "data/processed/checks.json"))
     freq, h = checks["freq"], checks["horizon"]
     train = to_tsdf(pd.read_csv(ROOT / "data/processed/train.csv"), freq)
@@ -441,13 +580,17 @@ def evaluate(p: dict):
     a, m = joined[target].to_numpy(float), joined["mean"].to_numpy(float)
     lo, hi = joined[LOW].to_numpy(float), joined[HIGH].to_numpy(float)
     ok = ~np.isnan(a)
-    # MASE scale: average error of "repeat the last season" inside the training history
     from autogluon.timeseries.utils.datetime import get_seasonality
     season = max(1, get_seasonality(freq))
-    diffs = [np.abs(x[season:] - x[:-season]) for _, g in train.groupby(level=ID)
-             for x in [g[target].to_numpy(float)] if len(x) > season]
-    scale = float(np.nanmean(np.concatenate(diffs))) if diffs else 0.0
-    sc = {k: round(v, 4) for k, v in scores(a[ok], m[ok], lo[ok], hi[ok], scale).items()}
+    sc = scores(a[ok], m[ok], lo[ok], hi[ok])
+    # MASE per series, the same definition that picked the winner (a pooled scale gave a different number, ML-5)
+    by = joined.reset_index()
+    mase = per_series_mase({k: g[target].to_numpy(float) for k, g in by.groupby(ID)},
+                           {k: g["mean"].to_numpy(float) for k, g in by.groupby(ID)},
+                           {k: g[target].to_numpy(float) for k, g in train.reset_index().groupby(ID)}, season)
+    if not np.isnan(mase):
+        sc["mase"] = mase
+    sc = {k: round(v, 4) for k, v in sc.items()}
     # baseline for the verdict: repeat the last season of each series
     base = []
     for item, g in train.groupby(level=ID, sort=False):
@@ -460,16 +603,30 @@ def evaluate(p: dict):
     sample = joined.reset_index()[[ID, TS, target, "mean", LOW, HIGH]]
     sample.columns = ["series", "timestamp", "actual", "predicted", "low", "high"]
     sample.head(200).to_csv(ROOT / "reports/test_predictions.csv", index=False)
-    plot(train, test, fc, target, ROOT / "reports/plots/forecast.png")
+    # drawn from the exam rows: kept apart, shown only after the exam is unlocked (EXAM-1)
+    plot(train, test, fc, target, ROOT / "reports/exam_plots/forecast.png")
     sp = ROOT / "reports/summary.json"
     summary = json.load(open(sp)) if sp.exists() else {}
     summary.update(test_rows=int(ok.sum()), baseline_mae=None if baseline_mae is None else round(baseline_mae, 4),
                    interval=0.8)
     yt, yp = a[ok], m[ok]
-    summary["test_ci"] = {"mae": bootstrap_ci(lambda x, y: float(np.mean(np.abs(x - y))), yt, yp),
-                          "rmse": bootstrap_ci(lambda x, y: float(np.sqrt(np.mean((x - y) ** 2))), yt, yp)}
+    # neighbouring steps of a series are related, so single steps would give too narrow a range (ML-4):
+    # re-sample whole series, or with one series, blocks of consecutive steps
+    series = joined.index.get_level_values(ID).to_numpy()[ok]
+    if len(set(series)) > 1:
+        boot, summary["test_ci_method"] = series, "whole series"
+    else:
+        block = max(2, int(round(np.sqrt(len(yt)))))
+        boot, summary["test_ci_method"] = np.arange(len(yt)) // block, f"blocks of {block} time steps"
+    summary["test_ci"] = {
+        "mae": bootstrap_ci(lambda x, y: float(np.mean(np.abs(x - y))), yt, yp, groups=boot),
+        "rmse": bootstrap_ci(lambda x, y: float(np.sqrt(np.mean((x - y) ** 2))), yt, yp, groups=boot)}
+    from checks import small_exam_warnings
+    small = small_exam_warnings(int(ok.sum()))
+    summary.update(exam_warnings=small, exam_small=bool(small))   # EXAM-3
+    summary["exam_keys"] = ["baseline_mae", "test_ci", "exam_warnings", "exam_small"]   # from the exam rows (EXAM-1)
     json.dump(summary, open(sp, "w"), indent=2, default=str)
-    print("TEST SCORES:", sc)
+    exam_print("TEST SCORES:", sc)
     from utils import log_to_mlflow
     log_to_mlflow(p)
     progress(100, "Done")
@@ -508,12 +665,12 @@ def predict_future(p: dict, schema: dict, df: pd.DataFrame) -> pd.DataFrame:
     date with an empty target and the known future values (e.g. planned price). Returns one row per series
     per future step: series, timestamp, prediction, low (10%), high (90%).
     """
-    ag = _ag()
+    ag = _ag(p)
     target, covs, freq, h = schema["target"], schema["covariates"], schema["freq"], schema["horizon"]
     notes = []
     if schema.get("joins"):
-        df = apply_joins(df, schema["joins"], notes=notes)
-    long = prepare(df, p, notes)
+        df = apply_joins(df, schema["joins"], notes=notes, dayfirst=bool(schema.get("dayfirst")))
+    long = prepare(df, p, notes, past=schema.get("past_covariates") or [])
     future = long[long[target].isna()]
     hist = long[long[target].notna()]
     if hist.empty:

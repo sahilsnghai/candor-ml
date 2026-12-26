@@ -66,6 +66,7 @@ def test_group_split_keeps_group_out_of_features(tmp_path):
     assert set(train.customer).isdisjoint(test.customer)
     assert "customer" not in [f["name"] for f in out["schema"]["features"]]
     assert (tmp_path / "run/reports/plots/Confusion Matrix.png").exists()
+    assert out["summary"]["test_ci_method"] == "whole groups of 'customer'"        # ML-4
 
 
 def test_time_split_regression(tmp_path):
@@ -189,3 +190,52 @@ def test_shap_reasons_for_tree_model_and_fallback(tmp_path):
     assert cols <= {"tenure", "monthly", "contract"}
     agree = sum(a[0]["column"] == b[0]["column"] for a, b in zip(sh.attrs["reasons"], sw.attrs["reasons"]))
     assert agree >= 18      # the two methods mostly agree on the strongest reason
+
+
+def test_no_skill_model_is_flagged_and_keeps_half(tmp_path):
+    """ML-1: the target is pure noise. The run must say so loudly and keep the 50% cut-off, instead of moving it
+    so that the model says 'yes' to everyone and looks fine."""
+    df = churn_like(800, seed=3)
+    df["churn"] = np.random.default_rng(7).choice(["yes", "no"], len(df), p=[0.35, 0.65])
+    csv = tmp_path / "noise.csv"
+    df.to_csv(csv, index=False)
+    out = run_pipeline(tmp_path / "run", csv, {"data": {"target": "churn", "drop_columns": ["customer_id"]},
+                                               "compare": {"models": ["lr", "dt"], "fold": 3},
+                                               "tune": {"enabled": False}, "reports": {"plots": []}})
+    s = out["summary"]
+    assert s["skill"]["beats_dummy"] is False and s["skill"]["dummy"]["AUC"] == 0.5
+    assert any("guess" in w for w in s["skill_warnings"])
+    assert out["schema"]["threshold"] == 0.5 and "does not beat" in s["threshold"]["source"]
+    board = pd.read_csv(tmp_path / "run/reports/model_comparison.csv")
+    assert "dummy" not in set(board["id"])                     # scored, but not in the race unless chosen
+    assert "exam_warnings" in s["exam_keys"]
+
+
+def test_multiclass_macro_f1_run(tmp_path):
+    """ML-2: three answers, one rare; Macro F1 picks the winner and is reported next to the weighted F1."""
+    rng = np.random.default_rng(5)
+    n = 900
+    x1, x2 = rng.normal(size=n), rng.normal(size=n)
+    plan = np.where(x1 > 1.7, "enterprise", np.where(x2 > 0, "pro", "basic"))   # enterprise ~4%
+    df = pd.DataFrame({"x1": x1, "x2": x2, "noise": rng.normal(size=n), "plan": plan})
+    df.to_csv(tmp_path / "plans.csv", index=False)
+    out = run_pipeline(tmp_path / "run", tmp_path / "plans.csv", {
+        "data": {"target": "plan", "drop_columns": []}, "compare": {"models": ["lr", "dt"], "fold": 3,
+                                                                     "sort_metric": "Macro F1"},
+        "tune": {"enabled": False}, "reports": {"plots": []}})
+    board = pd.read_csv(tmp_path / "run/reports/model_comparison.csv")
+    assert "Macro F1" in board.columns and out["summary"]["n_classes"] == 3
+    assert "Macro F1" in out["summary"]["stages"]["compare"]
+    assert 0 < out["metrics"]["f1_macro"] <= out["metrics"]["f1"] + 0.2 and "f1_macro" in out["summary"]["test_ci"]
+
+
+def test_tiny_exam_is_flagged(tmp_path):
+    """EXAM-3: the review's case, 40 rows with test_size 0.05 = 2 exam rows, gave AUC 1.0 / F1 0.0 silently."""
+    df = churn_like(40, seed=4)
+    df.to_csv(tmp_path / "tiny.csv", index=False)
+    out = run_pipeline(tmp_path / "run", tmp_path / "tiny.csv", {
+        "data": {"target": "churn", "drop_columns": ["customer_id"], "test_size": 0.05},
+        "compare": {"models": ["lr"], "fold": 2}, "tune": {"enabled": False}, "reports": {"plots": []}})
+    s = out["summary"]
+    assert s["exam_small"] and any("too small to trust" in w for w in s["exam_warnings"])
+    assert {"exam_small", "exam_warnings"} <= set(s["exam_keys"])

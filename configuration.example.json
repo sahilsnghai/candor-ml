@@ -1,0 +1,21 @@
+{
+  "_comment": "Copy to configuration.json and change what you need. Every key is optional; AUTOML_<KEY> environment variables override this file. Relative paths are relative to this file's folder. Each key is explained in docs/REFERENCE.md section 14.8.",
+  "host": "127.0.0.1",
+  "port": 8000,
+  "model_server_port": 8001,
+  "workers": 1,
+  "insecure_network": false,
+  "storage_dir": "storage",
+  "data_dirs": ["data"],
+  "allow_any_path_for_admins": false,
+  "users_file": null,
+  "api_token": null,
+  "cors_origins": [],
+  "max_upload_mb": 200,
+  "max_jobs": 1,
+  "keep_days": null,
+  "model_cache_size": 5,
+  "model_cache_dir": null,
+  "mlflow_uri": null,
+  "params_file": "params.yaml"
+}

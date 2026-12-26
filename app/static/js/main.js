@@ -21,7 +21,16 @@ async function route() {
     const el = $("#me");
     if (el && S.me.auth_enabled) el.innerHTML = `${esc(S.me.name)} <span class="tag">${esc(S.me.role)}</span> <a href="#" id="logout" class="small">log out</a>`;
     const lo = $("#logout");
-    if (lo) lo.onclick = (e) => { e.preventDefault(); document.cookie = "automl_token=; path=/; max-age=0"; location.reload(); };
+    if (lo) lo.onclick = async (e) => { e.preventDefault(); await fetch("/api/logout", { method: "POST" }); location.reload(); };
+  } catch { /* older server */ }
+  try {   // SEC-3: login is off and other computers are allowed in: say so on every page
+    const health = await api("/api/health");
+    if (health.insecure_network) {
+      const b = document.createElement("div");
+      b.className = "callout bad insecure-banner";
+      b.innerHTML = "<b>Not protected:</b> login is off and this server accepts other computers on the network, so anyone who can reach it can read all data and change everything. Switch login on (docs/REFERENCE.md, section 14.8). In Docker with the port published on 127.0.0.1 only, just this computer can reach it.";
+      document.body.insertBefore(b, document.body.children[1] || null);
+    }
   } catch { /* older server */ }
   // a section's tasks apply to all its fields (forecast hides the PyCaret sections and vice versa)
   S.options.sections.forEach((sec) => sec.tasks && sec.fields.forEach((f) => (f.tasks ||= sec.tasks)));

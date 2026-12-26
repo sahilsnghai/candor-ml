@@ -250,3 +250,6 @@ details summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
 .join-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; margin-top: 8px; }
 .join-grid input, .join-grid select { width: 100%; }
 input.bad { border-color: var(--bad); }
+
+/* SEC-3: login off on an open network */
+.insecure-banner { margin: 0; border-radius: 0; text-align: center; }

@@ -1,0 +1,29 @@
+# docker compose up --build     then open http://127.0.0.1:8000
+# Forecasting models too:       EXTRAS=timeseries docker compose up --build
+services:
+  candor:
+    build:
+      context: .
+      args:
+        EXTRAS: ${EXTRAS:-}
+    image: candor:latest
+    ports:
+      # only this computer can connect. Don't change it to 8000:8000 (open to the network) without switching login on.
+      - "127.0.0.1:8000:8000"
+    volumes:
+      # runs, uploads, the job database and downloaded models are kept in the Docker volume "candor-storage",
+      # so they survive restarts and rebuilds (docker compose down keeps it; down -v deletes it).
+      # Prefer a folder you can see? Create it first (mkdir storage), then use instead:  - ./storage:/app/storage
+      # (on Linux also run: sudo chown 10001 storage, the user Candor runs as inside the container)
+      - candor-storage:/app/storage
+      # optional: files the UI may read by path (data_dirs)
+      - ./data:/app/data:ro
+    environment:
+      # Inside the container your browser's requests come from Docker's network, not 127.0.0.1, so the server needs
+      # this explicit opt-in to answer without login. It is safe here only because the port above is published on
+      # 127.0.0.1. To share Candor with others, switch login on instead (README: "Login and sharing").
+      AUTOML_INSECURE_NETWORK: "true"
+    restart: unless-stopped
+
+volumes:
+  candor-storage:

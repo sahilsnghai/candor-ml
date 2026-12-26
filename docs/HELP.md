@@ -1,4 +1,4 @@
-# Help: learn and use the Auto ML Pipeline
+# Help: learn and use Candor
 
 This guide is for beginners. It uses short sentences and simple words. You do not need to know machine learning. Read it from the top, or jump to a part:
 
@@ -31,7 +31,9 @@ The tool does this for you:
 5. It gives the winner the **final exam** and tells you, in plain words, how good it is.
 6. You can then **use the model** on new rows, see **why** it predicted something, and watch how it does in **real life**.
 
-Everything runs on your own computer. Your data is never sent to the internet. (Some forecasting models download their "brain" once from the internet. They download; they do not upload your data.)
+Everything runs on your own computer. Your data is never sent to the internet.
+
+**What is downloaded, and when.** Only the pretrained forecasting models (Chronos, Toto, TimesFM) need the internet, to download their "brain" (the model weights) from huggingface.co the first time you use one: Chronos-Bolt small is about 200 MB, TimesFM 3 about 1.3 GB. Nothing is uploaded. After that, a run that only uses downloaded models makes no network calls at all. To download ahead of time (for example before going offline), run `python scripts/download_models.py` (the models in `params.yaml`), or name them: `python scripts/download_models.py timesfm3`. The weights are saved in `model_cache_dir` from `configuration.json` (default: Hugging Face's own folder). Classification, regression and the other forecasting models never use the internet.
 
 **What it is not:** it does not collect or join data for you. It needs **one clean table** with the answer column. Deciding *what* to predict (for example, "a customer has left if they did not buy for 90 days") is your job. This part is often the hardest and most important.
 
@@ -80,14 +82,16 @@ Read this once. Every later part uses these words.
 
 ### 3.1 Start
 
+On a Mac, first run `brew install libomp` once (a library LightGBM needs; get Homebrew from https://brew.sh).
+
 ```bash
-cd auto-ml-pipeline
+git clone https://github.com/sahilsnghai/candor-ml.git && cd candor-ml   # get the code (once)
 uv sync                                   # install (once)
 uv sync --extra timeseries                # only if you want forecasting (big download, ~1 GB)
-uv run uvicorn app.main:app --port 8000
+uv run python -m app.serve
 ```
 
-Open **http://localhost:8000** in your browser.
+Open **http://localhost:8000** in your browser. Only this computer can open it. To share it with colleagues, switch login on first ([reference](REFERENCE.md#148-server-settings-users-and-security) section 14.8): without login the server refuses other computers, because everyone would be an admin.
 
 ### 3.2 The new-run page (step by step mode)
 
@@ -99,7 +103,7 @@ The page opens in **Step by step** mode. You can switch to **All options** at th
 - One column with the answer.
 - Commas between values (normal CSV).
 
-You see the number of rows and columns, and a table of every column. Columns that look like IDs (customer_id, phone) are marked; they are ignored automatically.
+You see the number of rows and columns, and a table of every column. Columns that look like IDs are marked and ignored automatically: columns named like an ID (customer_id, phone, email) and text codes that differ in every row. A whole-number column is never treated as an ID just because every value is different (it could be a size or a price); untick or tick any column yourself.
 
 **Step 1: What to predict.**
 - Pick the **column to predict**. The tool guesses from names like churn, price, sales.
@@ -195,9 +199,10 @@ For each option: what it does, the default, and when to change it. If you are no
 | Test set size (`data.test_size`) | 20% | Share of rows hidden for the exam. Small data (under 1,000 rows): 25%. Very big data: 10% is enough. |
 | Keep class balance (`data.stratify`) | on | The exam gets the same mix of answers as the training rows. Keep it on, especially with rare answers. |
 | Remove duplicate rows (`data.drop_duplicates`) | on | Exact copies could land in training **and** exam, which makes the exam too easy. Turn off only if copies are real separate events. |
-| How to pick the exam rows (`data.split`) | random | **random**: each row is an independent case (one row per customer). **group**: the file has several rows for the same customer / patient / shop; all rows of one group go to training **or** exam, never both. **time**: rows happen over time; the oldest rows train and the newest rows are the exam, exactly like real use. |
+| How to pick the exam rows (`data.split`) | random | **random**: each row is an independent case (one row per customer). **group**: the file has several rows for the same customer / patient / shop; all rows of one group go to training **or** exam, never both. **time**: rows happen over time; the oldest rows train and the newest rows are the exam, exactly like real use. Rows of the same date always stay together. |
 | Group column (`data.group_column`) | – | Needed for `group`, for example `customer_id`. Used only to split, not as an input. |
 | Date / time column (`data.time_column`) | – | Needed for `time`. Used only to order rows, not as an input. |
+| Dates are written day first (`data.dayfirst`) | off | For dates like 03/04/2024: on = 3 April, off = 4 March. Several formats in one column are read anyway; if more than 5% of the dates can't be read, the run stops and shows examples. |
 | Check for answer-revealing columns (`data.leakage_check`) | warn | Tests every column alone. A column that alone predicts the answer almost perfectly is suspicious. `warn` shows it; `drop` removes it; `off` skips the check. |
 | Suspicion level (`data.leakage_threshold`) | 0.98 | A column is flagged when its score alone reaches this. Honest strong columns rarely pass 0.95; real leaks usually score 0.99+. |
 | Columns with sentences (`data.free_text`) | drop | Columns like "complaint text". `drop` removes them; `use` turns words into numbers (TF-IDF: how often each word appears); `keep` treats each sentence as a category (rarely useful). |
@@ -213,7 +218,7 @@ The model can only learn from numbers, with no empty cells. Cleaning prepares th
 
 | Option | Default | Simple explanation | When to change |
 |---|---|---|---|
-| Fill empty numbers with (`numeric_imputation`) | median (UI) | The middle value of the column | `mean` (average) is fine when there are no extreme values; `zero` if empty really means 0 |
+| Fill empty numbers with (`numeric_imputation`) | median | The middle value of the column | `mean` (average) is fine when there are no extreme values; `zero` if empty really means 0 |
 | Fill empty categories with (`categorical_imputation`) | mode | The most common value | Use a text like `"missing"` if being empty means something (e.g. "no payment method set") |
 | Smart filling (`imputation_type: iterative`) | simple | Predicts each empty cell from the other columns | Many related columns with gaps. Slower. |
 | Scale numbers (`normalize`) | on | Puts all numbers on a similar scale. Important for linear models, KNN, SVM, neural networks. Trees do not care. | Keep on |
@@ -276,7 +281,9 @@ A yes/no model gives a chance, for example "23% fraud". Normally "yes" means 50%
 | What matters more? (`threshold.metric`) | auto | F1 = balanced; F2 = missing a real case is worse; F0.5 = a false alarm is worse; MCC / Balanced accuracy for very rare answers |
 | Or set it yourself (`threshold.value`) | none | e.g. 0.3 |
 
-The cut-off only moves away from 50% when it **clearly and reliably** helps: it must beat 50% in at least 9 of 10 re-samples of the data. On small data it often stays at 50%, which is correct.
+The cut-off only moves away from 50% when it helps on rows that did not choose it: the training rows are split in two halves many times, a cut-off is picked on one half and must beat 50% on the other half in at least 8 of 10 tries. This makes it a careful check, not a guarantee: it can still keep 50% when a small gain is real, and the exam score is the final word. On small or weak data it often stays at 50%, which is correct.
+
+It never moves for a model that doesn't beat guessing. Every run also scores a "dummy" model that always gives the most common answer. If your model isn't clearly better than that in cross-validation, the results show a red **No real skill** warning and the cut-off stays at 50%: moving it would only make the model say "yes" to everyone, which can look like a fair F1 while it tells nobody apart. After the exam you also get a warning when the exam's AUC range includes 0.5 (a coin flip) or when the model says "yes" to more than 95% of the rows.
 
 **Example.** Credit-card fraud is 0.17% of payments. With the default 50% cut-off, one run raised 93 false alarms in every 100 alarms. The tool chose a cut-off of 11%: now 83% of alarms are real fraud, and 73% of all fraud is caught.
 
@@ -285,12 +292,13 @@ The cut-off only moves away from 50% when it **clearly and reliably** helps: it 
 | Option | Default | Meaning |
 |---|---|---|
 | Date / time column (`forecast.time_column`) | – | The column with the date of each row |
+| Dates are written day first (`data.dayfirst`) | off | As above, for the forecast's date column and the joins |
 | Series columns (`forecast.id_column`) | none | Several series in one file: the column(s) saying **which series** a row belongs to. Tick two (store + product) for one series per pair. None = one series. **Never** a column that changes over time like a promotion count or a price: that cuts your series into meaningless pieces (the tool warns loudly, and the pickers don't let one column be in both lists). |
 | How far ahead (`forecast.horizon`) | 14 | Steps to forecast (days, if the data is daily). The last this-many steps of each series are the exam. |
 | How often is there a value? (`forecast.freq`) | detect | Every hour / day / week / month... **Leave it on "Detect automatically"** unless detection fails. Never pick something finer than your dates (e.g. "Every hour" for daily sales): that makes 23 of every 24 steps empty. The tool stops at once and tells you the right one. A coarser choice (weekly for daily data) adds the days up into weeks. |
 | Models to race (`forecast.models`) | 5 models | See [6.3](#63-forecasting-models) |
-| Score that picks the winner (`forecast.metric`) | MASE | MASE below 1 = better than "repeat the last season". RMSLE for many series of very different sizes (used by sales competitions). |
-| Columns known in advance (`forecast.covariates`) | none | Number columns you also know for the future: planned price, promotion 0/1, holiday 0/1. They can come from other files (5.12). Gaps are filled with the last known value. |
+| Score that picks the winner (`forecast.metric`) | MASE | MASE: each series' error divided by how wrong "repeat the value from one season earlier" was **in that series' own history**, averaged over series; below 1 = smaller misses than that rule made in the past. RMSLE for many series of very different sizes (used by sales competitions). |
+| Columns known in advance (`forecast.covariates`) | none | Number columns you also know for the future: planned price, promotion 0/1, holiday 0/1. They can come from other files (5.12). Gaps are filled with the last known value of that series (never a later one); empty values before the first known one become 0, with a note. |
 | Allow a team of models (`forecast.ensemble`) | on | A weighted mix of the best models |
 | Past periods to test on (`forecast.backtest_windows`) | 2 | How many past periods the race is judged on. More = more reliable, slower, needs longer series. |
 | Several rows for the same time (`forecast.aggregate`) | mean | Average, add up, or keep the last |
@@ -314,9 +322,13 @@ After you pick the target, the tool checks the whole file and lists:
 
 None of these stops you. Each line says what to check.
 
+**The leak warning has limits.** It scores one column at a time, so a column **can leak even if it is not flagged**: two columns that only give the answer away together (like `total` and `paid`, where `total - paid` is the unpaid amount you are predicting), or a column that leaks a little less than the warning level. The quick check after upload also looks at the whole file (a preview); the real check runs again on the training rows only. Always ask for each column: *would I know this value before the outcome happens?* The Bike Sharing example (12.6) shows a leak that the warning does not catch.
+
 ### 5.11 Hide the exam score (exam lock)
 
 If you try 20 versions and keep the one with the best **exam** score, you have used the exam to choose. Its score is now too optimistic. With the lock, each run shows only its training (CV) score. Compare runs by CV score. When you have chosen, press **This is my final run: show the exam score**, once.
+
+While the lock is on, **nothing** computed from the exam rows is shown anywhere: not the scores, the confidence ranges, the fairness report, the exam examples, the "exam looks different" notes, the forecast chart drawn on the exam period, nor the exam details in the technical log (they are kept apart and appear under **Exam details** after you reveal the score). What you do see: the training (CV) scores, the cut-off (chosen on training rows) and how many rows the exam has. The lock works in the UI and API; on the command line (`dvc repro`) the exam score is always printed.
 
 ---
 
@@ -334,7 +346,7 @@ Often the useful information is in **another file**: holidays by date, oil price
 | Only rows where (`where`) | Use only some rows of the other file | `{locale: National, transferred: false}` |
 | Several rows for one match (`duplicates`) | The other file has 2+ rows for one key (two holidays on one day). `error` (default) stops and asks you; or `first`, `last`, `sum`, `mean`, `count` | `first` |
 | 1/0 column (`indicator`) | A new column: 1 if this row had a match, else 0 | `is_holiday` |
-| Fill gaps (`fill`) | `ffill` = take the last known value (oil has no price on weekends); `zero` = 0 | `ffill` |
+| Fill gaps (`fill`) | `ffill` = take the other file's last known value on or before that date (oil has no price on weekends). Dates are compared as real dates, and nothing is copied backwards: days before the file's first value stay empty. `zero` = 0 | `ffill` |
 | Prefix (`prefix`) | Put this before the new column names, to avoid clashes | `store_` |
 
 **Rules that protect you:**
@@ -344,7 +356,8 @@ Often the useful information is in **another file**: holidays by date, oil price
 - When you **predict**, the same files are joined again automatically, so new rows get the same columns.
 
 **In the UI, good to know:**
-- The editor has no "Columns to bring" choice yet (YAML only): all columns of the other file come in, and text columns (like a holiday's description) also show up in the column pickers. Only tick **number** columns as "Columns known in advance"; a text column gives a clear error.
+- The editor has no "Columns to bring" choice yet (YAML only): all columns of the other file come in, and text columns (like a holiday's description) also show up in the column pickers.
+- **Forecasts: "Known in advance"** on a joined file means you will also know its values for the future days you forecast (holidays, planned promotions). Only then can its columns be picked as "Columns known in advance"; ticking it asks you first. Not ticked (the safe default), its number columns are used as **past-only** information: the models see their history, never their future values. Oil prices, transactions or weather belong here.
 - If you import a YAML whose joins name file paths, the editor shows them as *"File on the server: …"* instead of an uploaded file. They still work.
 - A file you upload to join is also listed under "or use an uploaded file". Don't pick it there; that would make it your main table.
 
@@ -420,6 +433,9 @@ data:
 | Neural networks trained on your data | `deepar`, `tft`, `patchtst`, `tide`, `dlinear`, `feedforward`, `wavenet` | Deep learning across all series | Many long series; with a GPU |
 | Zero-shot foundation models | `chronos_bolt_tiny/small/base`, `chronos2_small`, `chronos2` (Amazon), `toto2_small`, `toto2` (Datadog), `timesfm3` (Google) | Pre-trained on billions of time points; they read your history and forecast, no training | Short or few series, or a strong fast baseline. TimesFM 3 and Chronos-2 also use covariates. |
 
+**TimesFM 3 is for non-commercial use only**: Google licenses its weights for testing, research and learning, not for paid work or a live system (see [THIRD_PARTY.md](THIRD_PARTY.md)). It is never chosen unless you pick it.
+
+
 The race keeps the best one, or a **weighted team** of the best (often the winner).
 
 Note: `auto_ets` is accepted in old settings files but is the same model as `ets` (AutoGluon's ETS already picks the best form), so it is raced only once.
@@ -439,6 +455,7 @@ Imagine 100 payments: 10 are fraud. The model flags 12; 8 of them are really fra
 | **Recall** | Of the real "yes" cases, how many did it catch? | 8 / 10 = 80% |
 | **F1** | Balance of precision and recall | 0.73 |
 | **AUC** | How well does it rank "yes" above "no"? 0.5 = coin flip, 1 = perfect | Does not depend on the cut-off |
+| **Macro F1** | F1 for each answer, averaged with equal weight: rare answers count as much as common ones (3+ answers). Plain F1 with 3+ answers is weighted by how common each answer is | 0 to 1 |
 | **MCC / Kappa** | Strict all-round score, honest with rare answers | −1 to 1 |
 
 **Which one to choose?**
@@ -461,7 +478,7 @@ Imagine 100 payments: 10 are fraud. The model flags 12; 8 of them are really fra
 
 | Score | Meaning |
 |---|---|
-| **MASE** | Below 1 = better than "repeat the last season". 0.5 = half the error. |
+| **MASE** | Each series' average miss divided by that series' typical miss of "repeat the value from one season earlier" in its own history, then averaged over series. Below 1 = smaller misses than that simple rule made in the past; 0.5 = half. It is not the same as beating "repeat the last season" on the exam: the verdict above the cards checks that directly. |
 | **MAE / RMSE / MAPE / RMSLE** | As above |
 | **WQL** | Scores the whole likely-low-to-likely-high range |
 | **Coverage** | Share of real values inside the 80% range. Close to 80% = an honest range. |
@@ -474,7 +491,7 @@ Imagine 100 payments: 10 are fraud. The model flags 12; 8 of them are really fra
 
 ### 7.5 The confidence range
 
-Under each exam score you see "likely 0.58 – 0.66". With a different exam, the score would likely land in this range. If two runs have overlapping ranges, they may not really be different. Small exams give wide ranges.
+Under each exam score you see "likely 0.58 – 0.66". With a different exam, the score would likely land in this range. If two runs have overlapping ranges, they may not really be different. Small exams give wide ranges. Below 30 exam rows, or fewer than 10 rows of the rarer answer, the results say **"too small to trust"**: such a score can be far off by pure luck (2 exam rows can give AUC 1.0 and F1 0.0 at the same time). The range is worked out by re-scoring the exam many times on random re-samples. With a group split it re-samples whole groups (all rows of one customer together), and for forecasts whole series (or blocks of days for a single series), because rows that belong together tend to be right or wrong together; treating them as separate would make the range look too narrow. Hover over the range to see which was used.
 
 ---
 
@@ -482,7 +499,7 @@ Under each exam score you see "likely 0.58 – 0.66". With a different exam, the
 
 From top to bottom:
 
-1. **Verdict**: one or two sentences in plain words ("right 81% of the time, catches 71% of real survivors").
+1. **Verdict**: one or two sentences in plain words ("right 80% of the time, catches 70% of real survivors").
 2. **Warnings** (yellow/red boxes): read them. For example "accuracy is misleading here", "most alarms are false", "possible leak", "the exam rows look different from the training rows".
 3. **Yes/no cut-off** box: the chosen cut-off and the comparison with 50%.
 4. **Score cards**: each score with its confidence range and a sentence explaining it.
@@ -545,8 +562,8 @@ Set them in **Fixed settings per model** (`compare.model_params`), or let tuning
 - **Why this prediction?** Tick **Explain each prediction**. Each row gets 3 reasons, for example `tenure = 2 (+31 pts)`: this value raised the chance of "yes" by 31 percentage points compared with typical values. With the optional `shap` extra, tree models get exact SHAP values.
 - **Download:** the .zip has the model, its settings (including the cut-off) and a README with working code.
 - **One row at a time (apps):** `POST /api/jobs/<id>/predict-rows` with JSON rows.
-- **Put in use:** give the model a name (e.g. `churn`). Apps call `/api/models/churn/predict-rows`. Each answer has a `prediction_id`. Later, send what really happened to `/feedback`. The **Models in use** page then shows real-life quality next to the exam score, and warns when it gets worse. You can switch to a newer run, or go back to an older one, without changing the apps.
-- **Many requests per second:** run the separate model server (`uvicorn app.model_server:app --workers 4`).
+- **Put in use:** give the model a name (e.g. `churn`). Apps call `/api/models/churn/predict-rows`. Each answer has a `prediction_id`. Later, send what really happened to `/feedback`. The **Models in use** page then shows real-life quality next to the exam score, and warns when it gets worse. You can switch to a newer run, or go back to an older one, without changing the apps. The name belongs to you (the first person who used it): only you or an admin can change it or send outcomes. Give an app that sends outcomes the name's **feedback key** instead of your own token.
+- **Many requests per second:** run the separate model server (`uv run python -m app.serve --model-server --workers 4`).
 
 ---
 
@@ -587,9 +604,9 @@ compare: {models: [ridge, rf, et, lightgbm], sort_metric: MAE}
 *Which plan will a customer buy: basic, pro, enterprise?*
 ```yaml
 data: {target: plan, stratify: true}
-compare: {models: [lr, rf, lightgbm], sort_metric: F1}
+compare: {models: [lr, rf, lightgbm], sort_metric: Macro F1}
 ```
-**Why:** F1 here is averaged over the plans, so the rare "enterprise" counts too. The yes/no cut-off does not apply to 3+ answers.
+**Why:** Macro F1 works out F1 for each plan and averages them with **equal** weight, so the rare "enterprise" counts as much as "basic". (Plain F1 with 3+ answers weights each plan by how common it is: a model that never predicts a 2% plan can still score 0.97.) This is what the goal "Do well on every answer, also the rare ones" picks. The yes/no cut-off does not apply to 3+ answers.
 
 ### Example 5: Repeated rows per customer (group split)
 *Each row is one month of one customer.*
@@ -718,18 +735,18 @@ data:
   target: sales
   joins:
     - {path: data/raw/store-sales/holidays_events.csv, on: [date], where: {locale: National, transferred: false},
-       columns: [], duplicates: first, indicator: is_national_holiday}
-    - {path: data/raw/store-sales/oil.csv, on: [date], fill: ffill}
+       columns: [], duplicates: first, indicator: is_national_holiday, known_in_advance: true}
+    - {path: data/raw/store-sales/oil.csv, on: [date], fill: ffill}      # not known in advance: past-only
 forecast:
   time_column: date
   id_column: [store_nbr, family]
   horizon: 16
-  covariates: [onpromotion, is_national_holiday, dcoilwtico]
+  covariates: [onpromotion, is_national_holiday]
   metric: RMSLE
   models: [seasonal_naive, ets, lightgbm, chronos_bolt_small, timesfm3]
 ```
-**Why:** national holidays change shopping a lot, and the holiday file has them. The join adds a 1/0 column; the models that use covariates (TimesFM 3, LightGBM) can learn from it. The full file is `examples/store_sales_joined.yaml`.
-**What happened when we tried it:** RMSLE 0.410 with the joins vs 0.409 without, which is the same within noise (see 12.5 for why). A useful lesson: test whether an extra file really helps before keeping it.
+**Why:** national holidays change shopping a lot, and the holiday file has them. The join adds a 1/0 column; because holidays are in the calendar ahead of time, the join is marked `known_in_advance: true` and the column is a "column known in advance". Oil prices are **not** known in advance (nobody knows next week's price), so the oil join keeps the default: the models see past oil prices only. Marking oil as known in advance would let the exam use the real future prices, and the score would look better than your forecasts can be; the tool refuses it. The full file is `examples/store_sales_joined.yaml`.
+**What happened when we tried it:** RMSLE 0.410 with the joins vs 0.409 without, which is the same within noise (see 12.5 for why). (Re-measured in December 2026 with oil as past-only: 0.4102, the same as when oil was wrongly used as known in advance.) A useful lesson: test whether an extra file really helps before keeping it.
 
 ## 12. Kaggle datasets to practise with
 
@@ -742,7 +759,7 @@ Download each file from Kaggle (you need a free account; for competitions, click
 data: {target: Survived, drop_columns: [PassengerId, Name, Ticket, Cabin], sensitive_columns: [Sex]}
 compare: {models: [lr, rf, et, lightgbm], sort_metric: F1}
 ```
-- **What to expect:** AUC about 0.82, F1 about 0.74 (our test run: 0.825 / 0.742). The fairness table shows a huge difference between women and men, because survival really was very different ("women and children first").
+- **What to expect:** AUC about 0.83, F1 about 0.73 (our test run: 0.829 / 0.733; it was 0.825 / 0.742 before empty ages were filled with the median instead of the mean). The fairness table shows a huge difference between women and men, because survival really was very different ("women and children first").
 
 ### 12.2 Telco Customer Churn (classification, medium)
 - **Link:** https://www.kaggle.com/datasets/blastchar/telco-customer-churn (7,043 rows)
@@ -784,8 +801,8 @@ compare: {models: [ridge, rf, et, lightgbm], sort_metric: RMSLE}
 
 | Run | Test RMSLE (2017-07-31 to 08-15) | vs "repeat last week" | Time |
 |---|---|---|---|
-| `store_nbr + family`, `onpromotion` | **0.409** | 31% better | 11 min |
-| + national holidays + oil prices (joins) | 0.410 | 31% better | 11 min |
+| `store_nbr + family`, `onpromotion` | **0.409** | 31% better | 8 min |
+| + national holidays (known in advance) + oil prices (past-only), joins | 0.410 | 31% better | 12 min |
 | Mistake: `store_nbr + onpromotion` as series | 0.96 | 2.4× **worse** | 35 min |
 | Mistake: "How often" = every hour | no score (all empty) | – | 20 min wasted |
 
@@ -795,9 +812,9 @@ TimesFM 3 was the best single model every time (about three quarters of the winn
 1. Unzip the competition download into `data/raw/store-sales/`. Upload `train.csv` as your table.
 2. Column to predict: `sales`. Problem type: **Forecast**. Switch to **All options**.
 3. Forecast settings: date column `date`; series columns ✅ `store_nbr` ✅ `family`; how far ahead `16`; how often: **Detect automatically**; score: **RMSLE**; models: Repeat the last season, ETS, LightGBM on past values, Chronos-Bolt small, TimesFM 3.
-4. *Add columns from other files* → **Upload a file to join** → `holidays_events.csv`. Several rows for one match: **Keep the first**; 1/0 column: `is_national_holiday`; only rows where: `{"locale": "National", "transferred": false}`; prefix: `holiday_`.
-5. Upload `oil.csv` the same way; fill gaps: **Last known value**.
-6. Columns known in advance: ✅ `onpromotion` ✅ `is_national_holiday` ✅ `dcoilwtico`. Start.
+4. *Add columns from other files* → **Upload a file to join** → `holidays_events.csv`. Several rows for one match: **Keep the first**; 1/0 column: `is_national_holiday`; only rows where: `{"locale": "National", "transferred": false}`; prefix: `holiday_`; tick **Known in advance** (answer *OK*: holidays are in the calendar).
+5. Upload `oil.csv` the same way; fill gaps: **Last known value**. Leave **Known in advance** unticked: oil prices are used as past-only information.
+6. Columns known in advance: ✅ `onpromotion` ✅ `is_national_holiday` (`dcoilwtico` is not offered: it is past-only). Start.
 7. **Predict the real future (Aug 16–31, 2017):** put Kaggle's `test.csv` rows after `train.csv`, with `sales` empty, then upload that file in *Use the model on new data*. You get 28,512 forecasts (1,782 series × 16 days) with a likely low and high; holidays and oil are joined again automatically. Make the file with:
    ```bash
    python -c "import pandas as pd; a = pd.read_csv('train.csv'); b = pd.read_csv('test.csv'); b['sales'] = None; pd.concat([a, b[a.columns]]).to_csv('store_sales_future.csv', index=False)"
@@ -826,10 +843,16 @@ compare: {models: [ridge, rf, lightgbm], sort_metric: RMSLE}
 | "Most alarms are false" | Low precision | Use F1 or "Avoid false alarms"; turn off class balancing |
 | CV score much higher than exam score | Overfitting, a leak, or the wrong split | Check leaks; use group/time split; simpler models |
 | Very wide confidence ranges | The exam is small | More data, or accept the uncertainty |
+| "The exam has only N rows, too small to trust" | Too few exam rows, or too few of the rarer answer | More data, or a larger exam share (`test_size`) |
 | "could not work out how often the date repeats" | Irregular dates | Set "How often is there a value?" (e.g. Every day) |
 | "forecasting needs the optional time-series libraries" | The extra is not installed | `uv sync --extra timeseries` |
 | "missing column(s) the model was trained on" when predicting | The new file lacks a column | Add the column (same name) |
 | "should be a number but has text" | Text like "n/a" in a number column | Clean those cells (empty is fine) |
+| "unknown model id(s) [...]" | A model name is misspelt, or belongs to the other problem type (e.g. `gbr` is regression) | Use an id from the list in the message (section 6) |
+| "has only one answer" / "is empty in every row" | The column to predict can't teach anything | Check the file, or pick another column |
+| "has only N different values (groups)" | Group split with fewer training groups than folds | Lower "Folds", or use a column with more groups |
+| "No real skill" (red) | The best model is no better than always giving the most common answer | Check the target and columns; don't use the model |
+| "None of the chosen models could be trained" | Every model failed; the message names the cause and the first error | Follow the hint in the message |
 | "Please check: ... outside the range seen in training" | Drift | Check units and the data source |
 | Training is very slow | Big data, slow models | Quick look (`sample_rows`), fewer models, 3 folds, time limits |
 | "This server needs your access token" | Login is on | Ask your admin for a token (`scripts/users.py`) |
@@ -841,4 +864,4 @@ compare: {models: [ridge, rf, lightgbm], sort_metric: RMSLE}
 | A join made no difference to the score | The new columns carry no new information for the forecast period | Normal. Keep the simpler run (see 5.12) |
 | "'How often is there a value?' is set to 'h', but your dates are about one per 'D'" | The chosen frequency is finer than your data (e.g. every hour for daily sales) | Set it to the suggested one, or leave it on "Detect automatically" |
 
-**Still stuck?** Open the run's technical log (bottom of the run page). The last lines usually say what went wrong. The main [README](../README.md) has every setting in full detail. Found a bug? Open an issue: https://github.com/sahilsnghai/candor-ml/issues
+**Still stuck?** Open the run's technical log (bottom of the run page). The last lines usually say what went wrong. The [reference](REFERENCE.md) has every setting in full detail, and [LIMITATIONS.md](LIMITATIONS.md) lists what Candor can't do yet. Found a bug? Open an issue: https://github.com/sahilsnghai/candor-ml/issues

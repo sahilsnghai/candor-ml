@@ -1,1 +1,3 @@
-uv run uvicorn app.main:app --port 8000 --reload
+#!/bin/sh
+# Start the UI + API with configuration.json (default http://127.0.0.1:8000). Extra options: --reload, --port 8001 ...
+exec uv run python -m app.serve "$@"

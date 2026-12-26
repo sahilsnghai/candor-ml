@@ -133,6 +133,9 @@ function renderLeaderboard(job) {
   if (!lb || !lb.length) return;
   const metric = job.sort_metric, info = metricInfo(job.task, metric);
   const cols = Object.keys(lb[0]).filter((c) => !["id", "Model", "TT (Sec)"].includes(c));
+  // ML-2: with 3+ answers PyCaret's F1 is weighted by class size; say so (Macro F1 counts every answer the same)
+  const multi = ((job.results.summary || {}).n_classes || 0) > 2;
+  const lbLabel = (c) => (c === "F1" && multi ? "F1 (weighted)" : c);
   const vals = lb.map((r) => r[metric]).filter((v) => v != null);
   const max = Math.max(...vals), min = Math.min(...vals);
   const width = (v) => {
@@ -143,7 +146,7 @@ function renderLeaderboard(job) {
   const running = ["queued", "running"].includes(job.status);
   $("#leader-note").textContent = `${info.higher_is_better ? "Higher" : "Lower"} ${info.label} is better · cross-validation on training data${running ? " · updating live" : ""}`;
   el.innerHTML = `<div class="table-wrap"><table>
-    <thead><tr><th>#</th><th>Model</th>${cols.map((c) => `<th class="num">${c === metric ? `<u>${esc(c)}</u>` : esc(c)}</th>`).join("")}<th class="num">Time (s)</th></tr></thead>
+    <thead><tr><th>#</th><th>Model</th>${cols.map((c) => `<th class="num" ${c === "F1" && multi ? 'title="3+ answers: each answer weighted by how common it is; see Macro F1"' : ""}>${c === metric ? `<u>${esc(lbLabel(c))}</u>` : esc(lbLabel(c))}</th>`).join("")}<th class="num">Time (s)</th></tr></thead>
     <tbody>${lb.map((r, i) => `<tr class="${i === 0 && !running ? "winner" : ""}">
       <td>${i === 0 ? "🏆" : i + 1}</td><td>${esc(r.Model)}</td>
       ${cols.map((c) => c === metric
@@ -176,13 +179,14 @@ function scoreExplain(task, key, v, posLabel) {
     accuracy: `${P(v)} of predictions were right.`,
     precision: `When it predicts “${posLabel}”, it is right ${P(v)} of the time.`,
     recall: `It catches ${P(v)} of the real “${posLabel}” cases.`,
-    f1: `Balance of catch rate and alarm accuracy for “${posLabel}”.`,
+    f1: posLabel === "each class" ? "Balance of catch rate and alarm accuracy, averaged over the answers weighted by how common each is." : `Balance of catch rate and alarm accuracy for “${posLabel}”.`,
+    f1_macro: "Like F1, but every answer counts the same, also the rare ones.",
     auc: `${v >= 0.9 ? "Excellent" : v >= 0.8 ? "Good" : v >= 0.7 ? "Fair" : "Weak"} at ranking “${posLabel}” above the rest (0.5 = coin flip).`,
     mae: `On average the prediction is off by ${fmt(v)}.`,
     rmse: `Typical miss, counting big misses more: ${fmt(v)}.`,
     r2: `Explains ${P(Math.max(v, 0))} of the ups and downs.`,
     mape: `Off by about ${P(v)} of the true value on average.`,
-    mase: v < 1 ? `${P(1 - v)} smaller misses than “repeat the last season” would make in the training history.` : `Not better than simply repeating the last season (1.0).`,
+    mase: v < 1 ? `On average per series, ${P(1 - v)} smaller misses than “repeat the value from one season earlier” made in that series' own history.` : `Not better than repeating the value from one season earlier did in the history (1.0).`,
     coverage: `${P(v)} of the real values fell inside the 80% range (close to 80% = honest range).`,
   };
   return map[key] || "";
@@ -196,7 +200,7 @@ async function renderResults(job) {
   const labels = [...new Set(sample.map((x) => String(x.actual)))].sort();
   const binary = sm.positive_label != null || labels.length === 2;
   const posLabel = sm.positive_label ?? (labels.length === 2 ? labels[1] : "each class");
-  const mainKey = { F1: "f1", Accuracy: "accuracy", AUC: "auc", Recall: "recall", "Prec.": "precision", MAE: "mae", RMSE: "rmse", R2: "r2", MAPE: "mape" }[job.sort_metric];
+  const mainKey = { F1: "f1", "Macro F1": "f1_macro", Accuracy: "accuracy", AUC: "auc", Recall: "recall", "Prec.": "precision", MAE: "mae", RMSE: "rmse", R2: "r2", MAPE: "mape" }[job.sort_metric];
 
   let verdict;
   if (r.test_locked) {
@@ -224,9 +228,9 @@ async function renderResults(job) {
   const ci = sm.test_ci || {};
   const cards = Object.entries(ts).map(([k, v]) => `
     <div class="score ${k === mainKey ? "main" : ""}">
-      <div class="label">${esc(k)}${k === mainKey ? " · chosen score" : ""}</div>
+      <div class="label">${esc(k === "f1" && !binary ? "f1 (weighted)" : k === "f1_macro" ? "macro f1" : k)}${k === mainKey ? " · chosen score" : ""}</div>
       <div class="value">${k === "mape" ? pct(v, 1) : fmt(v)}</div>
-      ${ci[k] ? `<div class="small muted" title="95% confidence range">likely ${fmt(ci[k][0])} – ${fmt(ci[k][1])}</div>` : ""}
+      ${ci[k] ? `<div class="small muted" title="95% confidence range: the exam re-scored many times on random re-samples of ${esc(sm.test_ci_method || "single rows")}">likely ${fmt(ci[k][0])} – ${fmt(ci[k][1])}${sm.exam_small ? " · <b>exam too small to trust</b>" : ""}</div>` : ""}
       <div class="explain">${esc(scoreExplain(task, k, v, posLabel))}</div>
     </div>`).join("");
 
@@ -235,9 +239,14 @@ async function renderResults(job) {
   if ((dc.suspicious_columns || []).length) {
     const dropped = (dc.dropped_columns || []).length;
     checks += `<div class="callout bad"><b>⚠ Possible leak:</b> ${dc.suspicious_columns.map((c) => { const x = (dc.leakage || []).find((l) => l.column === c); return `<b>${esc(c)}</b>${x ? ` (${x.metric} ${fmt(x.score)})` : ""}`; }).join(", ")}
-      ${dropped ? "were removed before training." : `predict${dc.suspicious_columns.length === 1 ? "s" : ""} the answer almost perfectly on ${dc.suspicious_columns.length === 1 ? "its" : "their"} own. ${esc(help.leakage)} <b>Until then, don't trust these scores.</b>`}</div>`;
+      ${dropped ? "were removed before training." : `predict${dc.suspicious_columns.length === 1 ? "s" : ""} the answer almost perfectly on ${dc.suspicious_columns.length === 1 ? "its" : "their"} own. ${esc(help.leakage)} <b>Until then, don't trust these scores.</b>`}<div class="small" style="margin-top:4px">${esc(help.leak_limits)} <a href="#/help/510-data-report-and-leak-warning">Learn more</a></div></div>`;
+  } else if (task !== "forecast" && (dc.leakage || []).length) {   // ML-7: "no flag" is not "no leak"
+    checks += `<div class="callout info small">✔ No single column gives the answer away. ${esc(help.leak_limits)} <a href="#/help/510-data-report-and-leak-warning">Learn more</a></div>`;
   }
   (dc.split_notes || []).forEach((n) => (checks += `<div class="callout info">ℹ️ ${esc(n)}</div>`));
+  // ML-1: no better than guessing (training rows: shown even while the exam is hidden; exam: after unlock)
+  (sm.skill_warnings || []).forEach((w) => (checks += `<div class="callout bad"><b>⚠ No real skill:</b> ${esc(w)}</div>`));
+  (sm.exam_warnings || []).forEach((w) => (checks += `<div class="callout bad">⚠ ${esc(w)}</div>`));
   (sm.warnings || []).forEach((w) => (checks += `<div class="callout warn">⏱ ${esc(w)}</div>`));
   if ((sm.test_drift || []).length) {
     checks += `<div class="callout warn"><b>The exam rows look different from the training rows:</b><ul>${sm.test_drift.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
@@ -247,7 +256,7 @@ async function renderResults(job) {
   if (th && sm.threshold_used != null) {
     const d50 = sm.test_scores_at_50pct;
     checks += `<div class="callout info">🎚 <b>Yes/no cut-off: ${pct(sm.threshold_used, 0)}</b> (${esc(th.source)}${th.metric ? `, judged by ${esc(th.metric)}` : ""}). The model says “${esc(posLabel)}” when it is at least ${pct(sm.threshold_used, 0)} sure.
-      ${th.good_range && sm.threshold_used !== 0.5 ? `<br>Cut-offs from ${pct(th.good_range[0], 0)} to ${pct(th.good_range[1], 0)} scored almost the same${th.gain_share != null ? `, and the gain over 50% held up in ${pct(th.gain_share, 0)} of resamples` : ""}.` : ""}
+      ${th.good_range && sm.threshold_used !== 0.5 ? `<br>Cut-offs from ${pct(th.good_range[0], 0)} to ${pct(th.good_range[1], 0)} scored almost the same${th.gain_share != null ? `, and a cut-off chosen on half of the training rows beat 50% on the other half in ${pct(th.gain_share, 0)} of tries` : ""}.` : ""}
       ${d50 ? `<br>With the usual 50% cut-off the exam would have shown precision ${pct(d50.precision, 0)}, recall ${pct(d50.recall, 0)}, F1 ${fmt(d50.f1)} — now precision ${pct(ts.precision, 0)}, recall ${pct(ts.recall, 0)}, F1 ${fmt(ts.f1)}.` : ""}
       <div class="small muted">${esc(help.threshold)}</div></div>`;
   }
@@ -325,6 +334,7 @@ async function renderResults(job) {
       <img src="${p.url.split("/").map(encodeURIComponent).join("/").replace(/%3A/g, ":")}" alt="${esc(p.name)}" loading="lazy" data-zoom></div>`).join("")}</div></div>` : ""}
     ${fairness ? `<div class="card"><h2>Fairness: exam scores per group</h2><p class="intro small">${esc(help.fairness)}</p>${fairness}</div>` : ""}
     ${r.test_locked ? "" : `<div class="card"><h2>Examples from the final exam</h2><p class="intro small">The first rows of the test data: what really happened vs what the model said.</p>${predTable}</div>`}
+    ${r.test_locked ? "" : `<div class="card"><details id="exam-log-box"><summary>Exam details (per-answer report, fairness lines)</summary><pre class="log" id="exam-log"></pre></details></div>`}
     <div class="card" id="predict-card">
       <h2>Use the model on new data</h2>
       <p class="intro small">${task === "forecast" ? `Upload the history (same columns as the training file, ideally up to today). You get the next ${(sm.forecast || {}).horizon ?? ""} steps for every series with an 80% range.${(sm.forecast || {}).covariates && sm.forecast.covariates.length ? ` This model uses ${esc(sm.forecast.covariates.join(", "))}: add the future rows with those filled in and “${esc(target)}” empty.` : ""}` : `Upload a CSV with the same columns as your training file. The “${esc(target)}” column is not needed. You get a prediction for every row.`}</p>
@@ -343,6 +353,12 @@ async function renderResults(job) {
     <div class="kv small" style="margin-top:8px"><div>Data fingerprint</div><div class="mono">${esc(r.manifest.data.sha256.slice(0, 16))}… (${(r.manifest.data.bytes / 1e6).toFixed(1)} MB)</div>
     <div>Code fingerprint</div><div class="mono">${esc(r.manifest.code_sha256.slice(0, 16))}…</div>
     <div>Libraries</div><div class="mono">${esc(Object.entries(r.manifest.versions).map(([k, v]) => `${k} ${v}`).join(", "))}</div></div></details></div>`);
+  const eb = $("#exam-log-box");   // kept out of the technical log so a hidden exam stays hidden (EXAM-1)
+  if (eb) eb.addEventListener("toggle", async () => {
+    if (eb.open && !$("#exam-log").textContent) {
+      try { $("#exam-log").textContent = await api(`/api/jobs/${job.job_id}/exam-log`) || "(none)"; } catch (e) { $("#exam-log").textContent = errText(e); }
+    }
+  });
   const ul = $("#unlock");
   if (ul) ul.onclick = async () => {
     if (!confirm("Show the exam score for this run? Do this once, for the run you have chosen.")) return;
@@ -363,7 +379,8 @@ async function predict(jobId) {
     const notes = r.notes || [];
     out.innerHTML = `${notes.length ? `<div class="callout warn" style="margin-bottom:8px"><b>Please check:</b><ul>${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : ""}
       <div class="row" style="margin-bottom:8px"><b>${r.rows} predictions</b><a class="btn btn-sm" href="${r.download_url}">⬇ Download CSV</a></div>
-      ${explain ? `<div class="small muted" style="margin-bottom:6px">${esc(S.options.result_help.reasons)}</div>` : ""}
+      ${explain ? `<div class="small muted" style="margin-bottom:6px">${esc(S.options.result_help.reasons)}
+        <b>${esc(r.reason_method === "shap" ? S.options.result_help.reasons_exact : S.options.result_help.reasons_approx)}</b></div>` : ""}
       <div class="table-wrap" style="max-height:340px"><table><thead><tr>${cols.map((c) => `<th>${c.startsWith("prediction") ? `<b>${esc(c)}</b>` : esc(c)}</th>`).join("")}</tr></thead>
       <tbody>${rows.map((row) => `<tr>${cols.map((c) => `<td>${c.startsWith("prediction") ? `<b>${esc(fmt(row[c]))}</b>` : esc(fmt(row[c]))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
       <div class="small muted" style="margin-top:6px"><b>prediction_label</b> = the answer${rows[0] && rows[0].prediction_score != null ? ", <b>prediction_score</b> = how sure the model is (0–1)" : ""}.</div>`;

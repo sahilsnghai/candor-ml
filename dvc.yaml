@@ -31,6 +31,8 @@ stages:
       - data.split
       - data.group_column
       - data.time_column
+      - data.dayfirst
+      - data.joins
       - preprocess
       - compare
       - tune
@@ -64,6 +66,10 @@ stages:
       - forecast
     outs:
       - reports/test_predictions.csv:
+          cache: false
+      - reports/exam_log.txt:          # exam details (scores, per-class report, fairness lines)
+          cache: false
+      - reports/exam_plots:            # charts drawn from the exam rows (forecast.png)
           cache: false
     metrics:
       - reports/metrics.json:

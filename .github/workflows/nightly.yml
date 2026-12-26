@@ -1,0 +1,90 @@
+# Every night (and on demand): the slow end-to-end tests, the Kaggle benchmarks, and the optional forecasting extra.
+name: Nightly
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  slow:
+    name: Slow tests (real training, serving, browser)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.11"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run playwright install --with-deps chromium
+      - name: Slow tests
+        run: uv run pytest -m "slow and not bench" -q
+
+  benchmarks:
+    name: Kaggle score floors
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # add these two repository secrets to run the benchmarks (https://www.kaggle.com/settings -> API token)
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.11"
+          enable-cache: true
+      - name: Download the datasets
+        id: data
+        run: |
+          if [ -z "$KAGGLE_USERNAME" ] || [ -z "$KAGGLE_KEY" ]; then
+            echo "::notice::KAGGLE_USERNAME / KAGGLE_KEY secrets are not set: benchmarks skipped"
+            echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          mkdir -p bench && cd bench
+          uvx kaggle competitions download -c titanic && unzip -o -q titanic.zip train.csv && mv train.csv titanic.csv
+          uvx kaggle datasets download -d blastchar/telco-customer-churn --unzip && mv WA_Fn-UseC_-Telco-Customer-Churn.csv telco.csv
+          uvx kaggle datasets download -d mlg-ulb/creditcardfraud --unzip
+          ls -la
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+      - if: steps.data.outputs.ok == 'true'
+        run: uv sync --locked
+      - if: steps.data.outputs.ok == 'true'
+        name: Benchmarks
+        run: AUTOML_BENCH_DIR=$PWD/bench uv run pytest -m bench -q
+
+  timeseries:
+    name: Forecasting extra (optional)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.11"
+          enable-cache: true
+      - run: uv sync --locked --extra timeseries --inexact
+      - name: Download the small pretrained model used by the offline test
+        run: uv run python scripts/download_models.py chronos_bolt_tiny
+      - name: Forecasting tests (incl. slow)
+        run: uv run pytest tests/test_forecast.py tests/test_joins.py -m "slow or not slow" -q
+
+  docker-timeseries:
+    name: Docker build with the forecasting extra
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
+        with:
+          context: .
+          push: false
+          build-args: EXTRAS=timeseries
+          tags: candor:timeseries

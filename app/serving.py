@@ -36,14 +36,35 @@ class Registry:
                          ts REAL, day TEXT, row TEXT, prediction TEXT, score REAL, drift INTEGER,
                          actual TEXT, actual_at REAL)""")
             c.execute("CREATE INDEX IF NOT EXISTS predictions_name_day ON predictions(name, day)")
+            # a name belongs to the person who first put it in use (SEC-2); names from before this table
+            # existed get the person who promoted their version 1
+            c.execute("CREATE TABLE IF NOT EXISTS registry_owner (name TEXT PRIMARY KEY, owner TEXT, since TEXT)")
+            c.execute("""INSERT OR IGNORE INTO registry_owner SELECT name, promoted_by, promoted_at FROM registry r
+                         WHERE version = (SELECT MIN(version) FROM registry WHERE name = r.name)""")
+            # optional key per name, so an app can send outcomes without the owner's own token
+            c.execute("CREATE TABLE IF NOT EXISTS feedback_keys (name TEXT PRIMARY KEY, key_sha256 TEXT, "
+                      "created_by TEXT, created_at TEXT)")
 
     def _conn(self):
         return sqlite3.connect(self.db, timeout=30, isolation_level=None)
 
     # ------------------------------------------------------------ registry
-    def promote(self, name: str, job_id: str, user: str, note: str = None) -> dict:
+    def owner(self, name: str):
+        with self._conn() as c:
+            r = c.execute("SELECT owner FROM registry_owner WHERE name=?", (name,)).fetchone()
+        return r[0] if r else None
+
+    def promote(self, name: str, job_id: str, user: str, note: str = None, admin: bool = False) -> dict:
+        """Puts job_id in use as a new version of `name`. The first person to promote a name owns it; after that
+        only they (or an admin) may promote. Raises PermissionError otherwise. Checked inside the same
+        transaction, so two people claiming a new name at once can't both win."""
         with self._conn() as c:
             c.execute("BEGIN IMMEDIATE")
+            c.execute("INSERT OR IGNORE INTO registry_owner VALUES (?,?,?)", (name, user, _now_iso()))
+            owner = c.execute("SELECT owner FROM registry_owner WHERE name=?", (name,)).fetchone()[0]
+            if owner != user and not admin:
+                c.execute("ROLLBACK")
+                raise PermissionError(owner)
             v = c.execute("SELECT COALESCE(MAX(version), 0) FROM registry WHERE name=?", (name,)).fetchone()[0] + 1
             c.execute("UPDATE registry SET status='archived' WHERE name=? AND status='production'", (name,))
             c.execute("INSERT INTO registry VALUES (?,?,?,?,?,?,?)", (name, v, job_id, "production", user, _now_iso(), note))
@@ -66,9 +87,12 @@ class Registry:
             rows = c.execute("SELECT name, version, job_id, status, promoted_by, promoted_at, note FROM registry "
                              "ORDER BY name, version DESC").fetchall()
             counts = dict(c.execute("SELECT name, COUNT(*) FROM predictions GROUP BY name").fetchall())
+            owners = dict(c.execute("SELECT name, owner FROM registry_owner").fetchall())
+            keys = {r[0] for r in c.execute("SELECT name FROM feedback_keys")}
         out = {}
         for name, v, job, status, by, at, note in rows:
-            e = out.setdefault(name, {"name": name, "production": None, "versions": [], "predictions": counts.get(name, 0)})
+            e = out.setdefault(name, {"name": name, "owner": owners.get(name), "feedback_key": name in keys,
+                                      "production": None, "versions": [], "predictions": counts.get(name, 0)})
             item = {"version": v, "job_id": job, "status": status, "promoted_by": by, "promoted_at": at, "note": note}
             e["versions"].append(item)
             if status == "production":
@@ -79,8 +103,34 @@ class Registry:
         with self._conn() as c:
             return [r[0] for r in c.execute("SELECT name FROM registry WHERE job_id=? AND status='production'", (job_id,))]
 
+    # ------------------------------------------------------------ feedback keys
+    def new_feedback_key(self, name: str, user: str) -> str:
+        """A new key for sending outcomes to `name` (replaces the old one). Only its hash is stored."""
+        import hashlib
+        import secrets
+        key = "fb_" + secrets.token_urlsafe(24)
+        with self._conn() as c:
+            c.execute("INSERT OR REPLACE INTO feedback_keys VALUES (?,?,?,?)",
+                      (name, hashlib.sha256(key.encode()).hexdigest(), user, _now_iso()))
+        return key
+
+    def revoke_feedback_key(self, name: str) -> bool:
+        with self._conn() as c:
+            return c.execute("DELETE FROM feedback_keys WHERE name=?", (name,)).rowcount > 0
+
+    def feedback_key_ok(self, name: str, key: str) -> bool:
+        import hashlib
+        import hmac
+        if not key:
+            return False
+        with self._conn() as c:
+            r = c.execute("SELECT key_sha256 FROM feedback_keys WHERE name=?", (name,)).fetchone()
+        return bool(r) and hmac.compare_digest(r[0], hashlib.sha256(key.encode()).hexdigest())
+
     # ------------------------------------------------------------ prediction log + feedback
-    def log(self, name: str, job_id: str, rows: list, out: pd.DataFrame, drift_rows: int) -> list:
+    def log(self, name: str, job_id: str, rows: list, out: pd.DataFrame, drift) -> list:
+        """drift: one 0/1 per row (see drift_flags), or one number for every row."""
+        drift = list(drift) if isinstance(drift, (list, tuple)) else [int(drift)] * len(rows)
         ts, day = time.time(), datetime.now(timezone.utc).strftime("%Y-%m-%d")
         ids = [uuid.uuid4().hex[:16] for _ in rows]
         score = out["prediction_score"] if "prediction_score" in out else [None] * len(rows)
@@ -88,8 +138,8 @@ class Registry:
             c.executemany("INSERT INTO predictions (id, name, job_id, ts, day, row, prediction, score, drift) "
                           "VALUES (?,?,?,?,?,?,?,?,?)",
                           [(i, name, job_id, ts, day, json.dumps(r, default=str), str(p),
-                            None if s is None or pd.isna(s) else float(s), drift_rows)
-                           for i, r, p, s in zip(ids, rows, out["prediction_label"], score)])
+                            None if s is None or pd.isna(s) else float(s), d)
+                           for i, r, p, s, d in zip(ids, rows, out["prediction_label"], score, drift)])
         return ids
 
     def feedback(self, name: str, items: list) -> int:
@@ -153,8 +203,9 @@ def monitor_report(df: pd.DataFrame, task: str, schema: dict, test_scores: dict,
                             f"clearly worse than the exam ({test_scores[key]:g}). The world may have changed: "
                             "consider retraining on recent data.")
     if len(df) and (df["drift"] > 0).mean() > 0.2:
-        warnings.append(f"{(df['drift'] > 0).mean():.0%} of recent predictions came with a drift warning "
-                        "(values unlike the training data).")
+        warnings.append(f"{(df['drift'] > 0).mean():.0%} of recent predictions were for rows with values the "
+                        "model never saw in training (out of range, or a new category). Those answers are "
+                        "guesses: check where the data comes from, or retrain on recent data.")
     if live["rows_with_outcome"] == 0 and len(df):
         warnings.append("No real outcomes sent back yet, so live quality is unknown. Send them to "
                         "POST /api/models/<name>/feedback with the prediction ids.")
@@ -168,23 +219,37 @@ class ModelCache:
         self.runs, self.size = Path(runs_dir), size
         self.models: OrderedDict = OrderedDict()
         self.lock = threading.Lock()
+        # One model load at a time per process (REL-1): PyCaret's load_model swaps sys.stdout / sys.stderr while
+        # it checks library versions, so two loads at once (a burst of requests right after start) could fail
+        # with "Bad file descriptor". Loads are rare and short; predictions keep their own per-model locks.
+        self.load_lock = threading.Lock()
 
-    def get(self, job_id: str, task: str, target: str):
+    def _cached(self, job_id: str):
         with self.lock:
             if job_id in self.models:
                 self.models.move_to_end(job_id)
                 return self.models[job_id]
+        return None
+
+    def get(self, job_id: str, task: str, target: str):
+        entry = self._cached(job_id)
+        if entry:
+            return entry
         run = self.runs / job_id
         if not (run / "models/model.pkl").exists():
             raise FileNotFoundError("model not ready - the job must be completed")
         from utils import load_schema, pycaret_module
-        pc = pycaret_module(task)
-        entry = (pc, pc.load_model(str(run / "models/model"), verbose=False), load_schema(run), target,
-                 threading.Lock())
-        with self.lock:
-            self.models[job_id] = entry
-            while len(self.models) > self.size:   # keep memory bounded
-                self.models.popitem(last=False)
+        with self.load_lock:
+            entry = self._cached(job_id)   # another request may have loaded it while we waited
+            if entry:
+                return entry
+            pc = pycaret_module(task)
+            entry = (pc, pc.load_model(str(run / "models/model"), verbose=False), load_schema(run), target,
+                     threading.Lock())
+            with self.lock:
+                self.models[job_id] = entry
+                while len(self.models) > self.size:   # keep memory bounded
+                    self.models.popitem(last=False)
         return entry
 
     def drop(self, job_id: str):
@@ -203,9 +268,27 @@ class ModelCache:
         return out, notes, schema
 
 
-def drift_flag(notes: list) -> int:
-    """1 if the prediction came with a drift warning (not counting the 'ignored columns' note)."""
-    return int(any(not n.startswith(("ignored column", "reasons given")) for n in notes))
+def log_unexpected(log_file: Path, where: str):
+    """Write the current traceback to the real stderr and to log_file. Once PyCaret is imported, uvicorn's error
+    log and sys.stderr no longer reach the console, so unexpected errors left no trace (REL-1)."""
+    import os
+    import sys
+    import traceback
+    text = f"{datetime.now(timezone.utc).isoformat(timespec='seconds')} ERROR in {where} (pid {os.getpid()}):\n" \
+           f"{traceback.format_exc()}"
+    print(text, file=sys.__stderr__, flush=True)
+    try:
+        Path(log_file).parent.mkdir(parents=True, exist_ok=True)
+        with open(log_file, "a") as f:
+            f.write(text + "\n")
+    except OSError:
+        pass
+
+
+def drift_flags(out: pd.DataFrame) -> list:
+    """One 0/1 per predicted row: 1 if that row has a value the model never saw in training (REL-3)."""
+    flags = out.attrs.get("drift_rows") or []
+    return flags if len(flags) == len(out) else [0] * len(out)
 
 
 def rows_response(out: pd.DataFrame, notes: list, schema: dict, explain: bool, clean_deep) -> dict:

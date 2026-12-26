@@ -25,8 +25,11 @@ async function renderRegistry(name) {
   const live = (mon && mon.live) || {}, exam = (mon && mon.exam) || {};
   const keys = ["accuracy", "precision", "recall", "mae"].filter((k) => live[k] != null || exam[k] != null);
   const url = `${location.origin}/api/models/${name}/predict-rows`;
+  // only the owner of the name (who put it in use first) or an admin may change it
+  const mine = !S.me || !S.me.auth_enabled || S.me.role === "admin" || S.me.name === m.owner;
   box.innerHTML = `<div class="card"><div class="card-head"><h2>${esc(name)}</h2>
-      ${m.production ? `<button class="btn btn-sm" id="retire">Stop using</button>` : ""}</div>
+      ${m.production && mine ? `<button class="btn btn-sm" id="retire">Stop using</button>` : ""}</div>
+    <div class="small muted">Owner: <b>${esc(m.owner || "–")}</b>. Only the owner or an admin can put new versions in use, stop it, or send real outcomes.</div>
     ${(mon && mon.warnings || []).map((w) => `<div class="callout warn small">${esc(w)}</div>`).join("")}
     ${m.production ? `<div class="kv" style="margin:10px 0"><div>In use</div><div>v${m.production.version} · <a href="#/job/${esc(m.production.job_id)}">${esc(m.production.job_id)}</a> · by ${esc(m.production.promoted_by)} ${timeAgo(m.production.promoted_at)}</div>
       <div>Predictions (30 days)</div><div>${mon ? mon.predictions.toLocaleString() : 0}</div>
@@ -40,16 +43,29 @@ async function renderRegistry(name) {
   -H "Content-Type: application/json" -H "X-API-Key: $TOKEN" \\
   -d '{"rows": [{...one row of columns...}]}'
 
-# later, what really happened (for monitoring):
+# later, what really happened (for monitoring). Your app needs the feedback key (below):
 curl -X POST ${esc(location.origin)}/api/models/${esc(name)}/feedback \\
-  -H "Content-Type: application/json" -H "X-API-Key: $TOKEN" \\
+  -H "Content-Type: application/json" -H "X-API-Key: $TOKEN" -H "X-Feedback-Key: $FEEDBACK_KEY" \\
   -d '{"outcomes": [{"prediction_id": "...", "actual": "yes"}]}'</pre>
-      <div class="small muted">For heavy traffic run the separate model server: <code>uv run uvicorn app.model_server:app --port 8001 --workers 4</code>, then POST to <code>/predict/${esc(name)}</code>.</div></details>
+      ${mine ? `<div class="small" style="margin:8px 0">Feedback key: ${m.feedback_key ? "<b>set</b>" : "none"}
+        <button class="btn btn-sm" id="fbkey">${m.feedback_key ? "Replace key" : "Create key"}</button>
+        ${m.feedback_key ? `<button class="btn btn-sm" id="fbrevoke">Revoke key</button>` : ""}
+        <span id="fbkey-out"></span></div>` : ""}
+      <div class="small muted">For heavy traffic run the separate model server: <code>uv run python -m app.serve --model-server --workers 4</code> (port 8001), then POST to <code>/predict/${esc(name)}</code>.</div></details>
     <h3 style="margin-top:14px">History</h3><div class="table-wrap"><table><thead><tr><th>Version</th><th>Run</th><th>Status</th><th>By</th><th>Note</th><th></th></tr></thead><tbody>
       ${m.versions.map((v) => `<tr><td>v${v.version}</td><td><a href="#/job/${esc(v.job_id)}">${esc(v.job_id)}</a></td><td>${esc(v.status)}</td><td>${esc(v.promoted_by)}</td><td>${esc(v.note || "")}</td>
-        <td>${v.status !== "production" ? `<button class="btn btn-sm" data-back="${esc(v.job_id)}">Use this again</button>` : ""}</td></tr>`).join("")}</tbody></table></div></div>`;
+        <td>${v.status !== "production" && mine ? `<button class="btn btn-sm" data-back="${esc(v.job_id)}">Use this again</button>` : ""}</td></tr>`).join("")}</tbody></table></div></div>`;
   const rt = $("#retire");
   if (rt) rt.onclick = async () => { if (confirm(`Stop using “${name}”? Apps calling it will get an error.`)) { try { await api(`/api/registry/${encodeURIComponent(name)}/retire`, { method: "POST" }); renderRegistry(name); } catch (e) { toast(errText(e)); } } };
+  const fk = $("#fbkey");
+  if (fk) fk.onclick = async () => {
+    try {
+      const r = await api(`/api/registry/${encodeURIComponent(name)}/feedback-key`, { method: "POST" });
+      $("#fbkey-out").innerHTML = `<div class="callout warn small">Copy it now, it is shown only once: <code>${esc(r.feedback_key)}</code></div>`;
+    } catch (e) { toast(errText(e)); }
+  };
+  const fr = $("#fbrevoke");
+  if (fr) fr.onclick = async () => { try { await api(`/api/registry/${encodeURIComponent(name)}/feedback-key`, { method: "DELETE" }); renderRegistry(name); } catch (e) { toast(errText(e)); } };
   box.querySelectorAll("[data-back]").forEach((b) => (b.onclick = async () => {
     try { await api(`/api/registry/${encodeURIComponent(name)}/promote`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ job_id: b.dataset.back, note: "rolled back" }) }); renderRegistry(name); }
     catch (e) { toast(errText(e)); }

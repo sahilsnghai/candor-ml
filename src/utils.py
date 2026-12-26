@@ -16,7 +16,7 @@ CODE_ROOT = Path(__file__).resolve().parent.parent
 ROOT = Path(os.environ.get("PIPELINE_RUN_DIR", CODE_ROOT)).resolve()
 
 VALID_TASKS = ("classification", "regression", "forecast")
-CLASSIFICATION_METRICS = {"Accuracy", "AUC", "Recall", "Prec.", "F1", "Kappa", "MCC"}
+CLASSIFICATION_METRICS = {"Accuracy", "AUC", "Recall", "Prec.", "F1", "Macro F1", "Kappa", "MCC"}
 REGRESSION_METRICS = {"MAE", "MSE", "RMSE", "R2", "RMSLE", "MAPE"}
 LOWER_IS_BETTER = {"MAE", "MSE", "RMSE", "RMSLE", "MAPE"}
 
@@ -44,6 +44,8 @@ def config_errors(p: dict) -> list:
     if task == "forecast":   # its own section; the PyCaret options below don't apply
         from forecasting import config_errors as forecast_errors
         joins = join_errors((p.get("data") or {}).get("joins"))
+        if not isinstance((p.get("data") or {}).get("dayfirst", False), bool):
+            joins.append("data.dayfirst must be true or false")
         if not (p.get("data") or {}).get("raw_path"):
             return ["data.raw_path is required (or give a dataset_id in the API)"] + forecast_errors(p) + joins
         return forecast_errors(p) + joins
@@ -64,6 +66,10 @@ def config_errors(p: dict) -> list:
             errors.append(f"data.split is '{method}', so data.{method}_column is required")
         if split == method and col and col == data.get("target"):
             errors.append(f"data.{method}_column cannot be the target column")
+    if not isinstance(data.get("drop_ids", True), bool):
+        errors.append(f"data.drop_ids must be true or false, got {data.get('drop_ids')!r}")
+    if not isinstance(data.get("dayfirst", False), bool):
+        errors.append(f"data.dayfirst must be true or false, got {data.get('dayfirst')}")
     if data.get("leakage_check", "warn") not in LEAKAGE_ACTIONS:
         errors.append(f"data.leakage_check must be one of {list(LEAKAGE_ACTIONS)}")
     if data.get("free_text", "drop") not in FREE_TEXT_ACTIONS:
@@ -97,6 +103,9 @@ def config_errors(p: dict) -> list:
     models = cmp_.get("models")
     if models is not None and (not isinstance(models, list) or len(models) == 0):
         errors.append("compare.models must be a non-empty list, or null for all models")
+    from model_catalog import model_errors, param_errors   # VAL-1/VAL-2: refused here, not ignored in training
+    errors += model_errors(task, models, cmp_.get("exclude"), cmp_.get("model_params"))
+    errors += param_errors(task, cmp_.get("model_params"))
     mp = cmp_.get("model_params")
     if mp is not None:
         if not isinstance(mp, dict) or not all(isinstance(v, dict) for v in mp.values()):
@@ -143,6 +152,25 @@ def progress(pct: float, message: str):
     print(f"@@PROGRESS {int(pct)} {message}", flush=True)
 
 
+def exam_print(*parts):
+    """Output about the final exam (scores, per-class report, fairness lines). It goes to reports/exam_log.txt,
+    which the API shows only after the exam is unlocked (EXAM-1); the shared run log would leak it.
+    On the command line (no API job) it is printed as well."""
+    text = " ".join(str(x) for x in parts)
+    (ROOT / "reports").mkdir(exist_ok=True)
+    with open(ROOT / "reports/exam_log.txt", "a") as f:
+        f.write(text + "\n")
+    if not os.environ.get("AUTOML_JOB_ID"):
+        print(text, flush=True)
+
+
+def start_exam_log():
+    (ROOT / "reports/exam_plots").mkdir(parents=True, exist_ok=True)   # always exists, so DVC is happy
+    (ROOT / "reports/exam_log.txt").write_text("")
+    if os.environ.get("AUTOML_JOB_ID"):
+        print("Exam details are kept with the results (shown once the exam score is revealed).", flush=True)
+
+
 def pycaret_module(task: str):
     """Returns pycaret.classification or pycaret.regression."""
     return importlib.import_module(f"pycaret.{task}")
@@ -164,9 +192,10 @@ def predict_frame(pc, model, df, schema: dict = None, target: str = None, explai
     Notes include drift warnings: values far from what the model saw in training.
     explain > 0: the first `explain` rows also get reason_1..3 columns (see src/explain.py);
     the structured reasons are in out.attrs["reasons"].
+    out.attrs["drift_rows"]: 1 per row with a value the model never saw in training, else 0.
     """
-    from checks import check_columns, drift_report
-    notes = []
+    from checks import check_columns, drift_report, unusual_rows
+    notes, unusual = [], None
     target = target or (schema or {}).get("target")
     if target and target in df.columns:
         df = df.drop(columns=[target])
@@ -176,9 +205,11 @@ def predict_frame(pc, model, df, schema: dict = None, target: str = None, explai
     if schema:
         df, more = check_columns(df, schema["features"])
         notes += more + drift_report(df, schema["features"])
+        unusual = unusual_rows(df, schema["features"])
     thr = (schema or {}).get("threshold")
     kw = {"probability_threshold": thr} if thr is not None else {}
     out = pc.predict_model(model, data=df, verbose=False, **kw)
+    out.attrs["drift_rows"] = [] if unusual is None else [int(u) for u in unusual]
     if explain:
         if not schema:
             raise ValueError("explanations need models/schema.json; train the model again with this version")
@@ -215,7 +246,8 @@ def rejoin(df, schema: dict):
     if expected and expected <= set(df.columns):
         return df, []
     notes = []
-    return apply_joins(df, schema["joins"], notes=notes), [n for n in notes if not n.startswith("joined ")]
+    out = apply_joins(df, schema["joins"], notes=notes, dayfirst=bool(schema.get("dayfirst")))
+    return out, [n for n in notes if not n.startswith("joined ")]
 
 
 def explain_frame(model, X, schema: dict, run_root: Path = None, background_rows: int = 30, method: str = "auto"):
@@ -293,20 +325,21 @@ def write_manifest(p: dict):
 
 
 def log_to_mlflow(p: dict):
-    """With AUTOML_MLFLOW_URI set (e.g. file:./mlruns or http://mlflow:5000) and mlflow installed
+    """With mlflow_uri set (configuration.json or AUTOML_MLFLOW_URI) (e.g. file:./mlruns or http://mlflow:5000) and mlflow installed
     (uv sync --extra tracking), log params, test scores and the run's files. Never fails the run."""
-    uri = os.environ.get("AUTOML_MLFLOW_URI")
+    import settings
+    uri = settings.load().get("mlflow_uri")   # configuration.json or AUTOML_MLFLOW_URI
     if not uri:
         return
     import json
     try:
         import mlflow
     except ImportError:
-        print("note: AUTOML_MLFLOW_URI is set but mlflow is not installed (uv sync --extra tracking)")
+        print("note: mlflow_uri is set but mlflow is not installed (uv sync --extra tracking)")
         return
     try:
         mlflow.set_tracking_uri(uri)
-        mlflow.set_experiment(f"automl-{p['data']['target']}")
+        mlflow.set_experiment(f"candor-{p['data']['target']}")
         flat = {}
 
         def walk(d, prefix=""):

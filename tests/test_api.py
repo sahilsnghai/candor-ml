@@ -1,28 +1,13 @@
 """API tests that don't train anything: auth, upload limit, target guess, validation, cleanup."""
-import importlib
 import io
 import json
 import os
 import time
+from pathlib import Path
 
 import pandas as pd
-import pytest
-from fastapi.testclient import TestClient
 
 from conftest import churn_like
-
-
-@pytest.fixture
-def make_client(tmp_path, monkeypatch):
-    def make(**env):
-        monkeypatch.setenv("AUTOML_STORAGE", str(tmp_path / "storage"))
-        for k in ("AUTOML_API_TOKEN", "AUTOML_MAX_UPLOAD_MB", "AUTOML_CORS_ORIGINS", "AUTOML_KEEP_DAYS"):
-            monkeypatch.delenv(k, raising=False)
-        for k, v in env.items():
-            monkeypatch.setenv(k, v)
-        import app.main
-        return TestClient(importlib.reload(app.main).app)
-    return make
 
 
 def csv_bytes(df):
@@ -222,7 +207,8 @@ def test_joins_by_uploaded_dataset_id_and_joined_columns_count(make_client, tmp_
     hol = upload(c, pd.DataFrame({"date": ["2024-01-01"], "kind": ["Holiday"]})).json()["dataset_id"]
     body = {"dataset_id": main, "merge_defaults": True, "params": {
         "base": {"task": "forecast"}, "data": {"target": "sales",
-                                               "joins": [{"path": hol, "on": ["date"], "columns": [], "indicator": "is_holiday"}]},
+                                               "joins": [{"path": hol, "on": ["date"], "columns": [], "indicator": "is_holiday",
+                                                          "known_in_advance": True}]},
         "forecast": {"time_column": "date", "covariates": ["is_holiday"], "models": ["ets"]}}}
     r = c.post("/api/params/validate", json=body)
     assert r.status_code == 200, r.text
@@ -232,3 +218,100 @@ def test_joins_by_uploaded_dataset_id_and_joined_columns_count(make_client, tmp_
     assert c.post("/api/params/validate", json=body).status_code == 422
     body["params"]["data"]["joins"][0]["path"] = "ds_missing"
     assert "not found" in c.post("/api/params/validate", json=body).text
+
+
+def test_data_problems_caught_before_training(make_client):
+    """VAL-1: settings that pass the settings check but can't work with THIS file are refused before the job
+    starts, with a message that says what to change."""
+    c = make_client()
+    df = churn_like(200)
+    df["region"] = ["north", "south", "east"] * 66 + ["north", "south"]            # 3 groups
+    df["one"] = "yes"
+    df["empty"] = None
+    ds = upload(c, df).json()["dataset_id"]
+    check = lambda **data: c.post("/api/params/validate", json={"dataset_id": ds, "params": {   # noqa: E731
+        "data": {"drop_columns": [], **data}, "compare": {"fold": 5}}})
+    r = check(target="churn", split="group", group_column="region")
+    assert r.status_code == 422 and "3 different values" in r.text and "fold" in r.text
+    r = check(target="one")
+    assert r.status_code == 422 and "only one answer" in r.text
+    r = check(target="empty")
+    assert r.status_code == 422 and "empty" in r.text
+    assert check(target="churn").status_code == 200
+
+
+def test_bad_uploads_give_400_and_leave_nothing(make_client, tmp_path):
+    """DATA-4: header-only (gave HTTP 500), empty, binary and one-column files: a plain 400, no folder left."""
+    c = make_client()
+    bad = {"header.csv": b"a,b,c\n", "empty.csv": b"", "binary.csv": bytes(range(256)) * 40,
+           "one.csv": b"a\n1\n2\n"}
+    for name, content in bad.items():
+        r = c.post("/api/datasets", files={"file": (name, io.BytesIO(content), "text/csv")})
+        assert r.status_code == 400, (name, r.status_code, r.text)
+        assert "Traceback" not in r.text and "JSON compliant" not in r.text
+    assert "no rows" in c.post("/api/datasets", files={"file": ("h.csv", io.BytesIO(b"a,b\n"), "text/csv")}).text
+    assert list((tmp_path / "storage/datasets").iterdir()) == []
+
+
+def test_unique_numbers_are_not_ids(make_client):
+    """DATA-5: a whole-number measurement that happens to be unique in every row (house size on a small file) is a
+    real input, not an ID. IDs are columns NAMED like one, or unique text codes."""
+    c = make_client()
+    n = 60
+    df = pd.DataFrame({"area_sqft": range(1000, 1000 + 7 * n, 7), "customer_id": range(n),
+                       "code": [f"C{i:04d}" for i in range(n)], "rooms": [1, 2, 3] * 20, "price": range(n)})
+    cols = {col["name"]: col for col in upload(c, df).json()["columns"]}
+    assert not cols["area_sqft"]["looks_like_id"] and not cols["price"]["looks_like_id"]
+    assert cols["customer_id"]["looks_like_id"] and cols["code"]["looks_like_id"]
+    assert not cols["rooms"]["looks_like_id"]
+
+
+def test_health_responsive_during_upload(make_client, monkeypatch):
+    """REL-2: reading a big CSV must not freeze the server; other requests keep being answered meanwhile."""
+    import threading
+    import app.main as m
+    c = make_client()
+    real = m.dataset_from_file
+
+    def slow(*a, **kw):                         # stands in for parsing a very large file
+        time.sleep(1.5)
+        return real(*a, **kw)
+    monkeypatch.setattr(m, "dataset_from_file", slow)
+    with c:                                     # one shared event loop, as in the real server
+        t = threading.Thread(target=lambda: upload(c, churn_like(50)))
+        t.start()
+        time.sleep(0.3)                         # the upload is now being parsed
+        t0 = time.time()
+        assert c.get("/api/health").status_code == 200
+        waited = time.time() - t0
+        t.join()
+    assert waited < 0.5, f"/api/health waited {waited:.2f} s for the upload"
+
+
+def test_health_responsive_during_file_prediction(make_client, monkeypatch, tmp_path):
+    """REL-2: predicting a file runs predict.py (it loads the model: seconds); other requests are answered meanwhile."""
+    import subprocess
+    import threading
+    import app.main as m
+    c = make_client()
+    fake_run(tmp_path / "storage", "job_p", "ds_1", cv=0.6, test_f1=0.6, locked=False)
+    (tmp_path / "storage/runs/job_p/models").mkdir()
+    (tmp_path / "storage/runs/job_p/models/model.pkl").write_bytes(b"")
+
+    def slow_predict(cmd, **kw):                # stands in for predict.py loading a model
+        time.sleep(1.5)
+        Path(cmd[cmd.index("--output") + 1]).write_text("prediction_label\nyes\n")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(m.subprocess, "run", slow_predict)
+    with c:
+        answer = {}
+        t = threading.Thread(target=lambda: answer.setdefault(
+            "r", c.post("/api/jobs/job_p/predict", files={"file": ("x.csv", b"a\n1\n")})))
+        t.start()
+        time.sleep(0.3)
+        t0 = time.time()
+        assert c.get("/api/health").status_code == 200
+        waited = time.time() - t0
+        t.join()
+    assert answer["r"].status_code == 200 and answer["r"].json()["rows"] == 1, answer["r"].text
+    assert waited < 0.5, f"/api/health waited {waited:.2f} s for the prediction"

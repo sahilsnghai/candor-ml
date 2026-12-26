@@ -12,8 +12,10 @@ import numpy as np
 import pandas as pd
 from sklearn import metrics
 
-from checks import bootstrap_ci, drift_report, group_report
-from utils import ROOT, load_params, load_schema, log_to_mlflow, predict_frame, pycaret_module, progress
+from checks import (bootstrap_ci, classification_scores, drift_report, exam_skill_warnings, group_report,
+                    small_exam_warnings)
+from utils import (ROOT, exam_print, load_params, load_schema, log_to_mlflow, predict_frame, pycaret_module, progress,
+                   start_exam_log)
 
 p = load_params()
 if p["base"]["task"] == "forecast":   # time series: src/forecasting.py
@@ -23,6 +25,7 @@ if p["base"]["task"] == "forecast":   # time series: src/forecasting.py
 task, target = p["base"]["task"], p["data"]["target"]
 pc = pycaret_module(task)
 progress(97, "Final exam on the test data")
+start_exam_log()
 
 model = pc.load_model(str(ROOT / "models/model"), verbose=False)
 test = pd.read_csv(ROOT / "data/processed/test.csv")
@@ -41,12 +44,8 @@ sample.head(200).to_csv(ROOT / "reports/test_predictions.csv", index=False)
 if task == "classification":
     avg = "binary" if y_true.nunique() == 2 else "weighted"
     pos = sorted(y_true.unique())[-1] if avg == "binary" else 1
-    scores = {
-        "accuracy": metrics.accuracy_score(y_true, y_pred),
-        "precision": metrics.precision_score(y_true, y_pred, average=avg, pos_label=pos, zero_division=0),
-        "recall": metrics.recall_score(y_true, y_pred, average=avg, pos_label=pos, zero_division=0),
-        "f1": metrics.f1_score(y_true, y_pred, average=avg, pos_label=pos, zero_division=0),
-    }
+    # 3+ answers: f1 is weighted by class size, f1_macro counts every answer the same (ML-2)
+    scores = classification_scores(y_true, y_pred, pos=pos if avg == "binary" else None)
     proba = None
     try:
         proba = model.predict_proba(X)
@@ -57,7 +56,7 @@ if task == "classification":
                                                   labels=sorted(y_true.unique()))
     except Exception:
         pass
-    print(metrics.classification_report(y_true, y_pred, zero_division=0))
+    exam_print(metrics.classification_report(y_true, y_pred, zero_division=0))
     # what the same model would have scored with the plain 50% cut-off (for comparison only)
     at_default = None
     if avg == "binary" and threshold not in (None, 0.5) and proba is not None:
@@ -66,7 +65,7 @@ if task == "classification":
                       "recall": metrics.recall_score(yt, p50, zero_division=0),
                       "f1": metrics.f1_score(yt, p50, zero_division=0)}
         at_default = {k: round(float(v), 4) for k, v in at_default.items()}
-        print(f"With the default 50% cut-off it would have been: {at_default}")
+        exam_print(f"With the default 50% cut-off it would have been: {at_default}")
     yt, yp = ((y_true == pos).values, (y_pred == pos).values) if avg == "binary" else (y_true.values, y_pred.values)
     score_fns = {"accuracy": metrics.accuracy_score}
     if avg == "binary":
@@ -75,6 +74,7 @@ if task == "classification":
                          f1=lambda a, b: metrics.f1_score(a, b, zero_division=0))
     else:
         score_fns["f1"] = lambda a, b: metrics.f1_score(a, b, average="weighted", zero_division=0)
+    score_fns["f1_macro"] = lambda a, b: metrics.f1_score(a, b, average="macro", zero_division=0)
 else:
     scores = {
         "rmse": float(np.sqrt(metrics.mean_squared_error(y_true, y_pred))),
@@ -93,12 +93,26 @@ json.dump(scores, open(ROOT / "reports/metrics.json", "w"), indent=2)
 # Facts about the test set for the UI (which class is "positive", how rare it is)
 summary_path = ROOT / "reports/summary.json"
 summary = json.load(open(summary_path)) if summary_path.exists() else {}
-summary["test_rows"] = int(len(test))
+summary["test_rows"] = int(len(test))   # the size of the exam, not a score: stays visible while locked
+# every key computed from the test rows: listed in the summary so the API hides them while the exam is locked
+# (EXAM-1). Add new test-derived keys here.
+EXAM_KEYS = ["test_drift", "test_ci", "test_scores_at_50pct", "fairness", "test_class_counts", "positive_rate",
+             "majority_baseline_accuracy", "exam_warnings", "exam_small"]
 # does the exam data look like the training data? (matters most for the time split: the newest rows)
 summary["test_drift"] = drift_report(X, schema["features"]) if schema else []
 progress(98, "Working out how sure we can be of the scores")
 n_boot = 500 if len(test) <= 20000 else 200
-summary["test_ci"] = {k: bootstrap_ci(fn, yt, yp, n=n_boot) for k, fn in score_fns.items()}
+# group split: re-sample whole groups, since rows of one customer are right or wrong together (ML-4)
+gcol = p["data"].get("group_column") if p["data"].get("split") == "group" else None
+boot_groups = test[gcol].values if gcol and gcol in test.columns else None
+summary["test_ci_method"] = f"whole groups of '{gcol}'" if boot_groups is not None else "single rows"
+summary["test_ci"] = {k: bootstrap_ci(fn, yt, yp, n=n_boot, groups=boot_groups) for k, fn in score_fns.items()}
+summary["exam_warnings"] = []
+if task == "classification" and avg == "binary" and proba is not None:
+    # ML-1: could the exam score be a coin flip? does the model flag almost everyone?
+    summary["test_ci"]["auc"] = bootstrap_ci(metrics.roc_auc_score, yt, proba[:, 1], n=n_boot, groups=boot_groups)
+    summary["exam_warnings"] += exam_skill_warnings(summary["test_ci"]["auc"], float(yp.mean()), float(yt.mean()),
+                                                    str(pos))
 if task == "classification":
     summary["threshold_used"] = threshold if avg == "binary" else None
     if at_default:
@@ -116,7 +130,7 @@ if sensitive and groups_path.exists():
                                                     positive=positive, column=c))
     for r in summary["fairness"]:
         for w in r["warnings"]:
-            print(f"FAIRNESS: {w}")
+            exam_print(f"FAIRNESS: {w}")
 if task == "classification":
     counts = y_true.value_counts()
     summary["test_class_counts"] = {str(k): int(v) for k, v in counts.items()}
@@ -125,7 +139,12 @@ if task == "classification":
         summary["positive_rate"] = round(float((y_true == pos).mean()), 4)
     # accuracy of a "model" that always predicts the most common answer
     summary["majority_baseline_accuracy"] = round(float(counts.max() / len(y_true)), 4)
+# EXAM-3: too few exam rows (or rows of the rarer answer) to trust the scores
+small = small_exam_warnings(len(test), summary.get("test_class_counts"))
+summary["exam_warnings"] = small + summary["exam_warnings"]
+summary["exam_small"] = bool(small)
+summary["exam_keys"] = [k for k in EXAM_KEYS if k in summary]
 json.dump(summary, open(summary_path, "w"), indent=2)
-print("TEST SCORES:", scores)
+exam_print("TEST SCORES:", scores)
 log_to_mlflow(p)
 progress(100, "Done")

@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from checks import best_threshold, feature_schema, resolve_threshold_metric, threshold_gain_share
+from checks import choose_cutoff, feature_schema, no_model_message, resolve_threshold_metric, skill_check
 from utils import LOWER_IS_BETTER, ROOT, fail, load_params, progress, pycaret_module, resolved_joins
 
 t_start = time.time()
@@ -42,8 +42,6 @@ summary = {"task": task, "target": d["target"], "sort_metric": metric, "stages":
 SLOW_MODELS = {"knn": "K Nearest Neighbors", "rbfsvm": "SVM (radial kernel)", "gpc": "Gaussian Process",
                "mlp": "Neural network (MLP)"}
 BIG_DATA_ROWS = 50000
-# the found yes/no cut-off must beat 50% in this share of resamples before we use it
-MIN_GAIN_SHARE = 0.9
 
 
 def save_summary():
@@ -137,6 +135,13 @@ if task == "classification" and train[d["target"]].nunique() == 2:
         pc.remove_metric(mid)
         pc.add_metric(mid, mname, fn, average="binary", pos_label=1, zero_division=0)
 
+# ML-2: PyCaret's F1 for 3+ answers is weighted by class size, so a rare answer hardly counts. Macro F1 gives
+# every answer the same weight ("do well on every answer, also the rare ones").
+if task == "classification":
+    from sklearn.metrics import f1_score
+    pc.add_metric("f1_macro", "Macro F1", f1_score, average="macro", zero_division=0)
+    summary["n_classes"] = int(train[d["target"]].nunique())   # 3+: the UI labels F1 as "weighted"
+
 steps = [name for name, _ in pc.get_config("pipeline").steps]
 print("Preprocessing steps:", steps, flush=True)
 summary.update(preprocessing_steps=steps, train_rows=len(train),
@@ -153,14 +158,13 @@ else:  # null = all "turbo" models (PyCaret's default set), minus exclude
     model_ids = [m for m in model_ids if m not in (cmp_.get("exclude") or [])]
 
 unknown = [m for m in model_ids if m not in catalog.index]
-if unknown:
-    print(f"  note: unknown model ids skipped {unknown}. Available: {list(catalog.index)}", flush=True)
-    model_ids = [m for m in model_ids if m in catalog.index]
+if unknown:   # the settings check refuses unknown ids; this only happens if a model's library is missing
+    fail(f"model id(s) {unknown} are not available here. Available: {list(catalog.index)}")
 
 # ---- optional per-model settings (compare.model_params) ----
 internal = pc.models(internal=True)
 model_params = {m: dict(v) for m, v in (cmp_.get("model_params") or {}).items() if v}
-FREE_KWARGS = {"lightgbm", "xgboost", "catboost"}   # these accept extra/alias settings
+FREE_KWARGS = {"lightgbm", "xgboost", "catboost"}   # alias settings: checked by model_catalog.param_errors
 for m, prm in model_params.items():
     if m not in internal.index or m in FREE_KWARGS:
         continue
@@ -191,7 +195,7 @@ if len(train) > BIG_DATA_ROWS:
 
 budget = cmp_.get("budget_time")
 ascending = metric in LOWER_IS_BETTER
-rows, trained = [], {}
+rows, trained, failures = [], {}, {}
 for i, m in enumerate(model_ids):
     if budget and (time.time() - t_start) / 60 > budget:
         print(f"  budget_time of {budget} min reached, stopping comparison", flush=True)
@@ -202,7 +206,8 @@ for i, m in enumerate(model_ids):
     try:
         model = pc.create_model(m, verbose=False, **model_params.get(m, {}))
     except Exception as e:
-        print(f"  {m} failed: {str(e).splitlines()[0]}", flush=True)
+        failures[m] = f"{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"
+        print(f"  {m} failed: {failures[m]}", flush=True)
         continue
     scores = cv_mean(pc.pull())
     trained[m] = model
@@ -213,10 +218,21 @@ for i, m in enumerate(model_ids):
     print(f"  {m:10s} {metric}={scores.get(metric)}", flush=True)
 
 if not rows:
-    raise SystemExit("No model could be trained. Check the log above.")
+    fail(no_model_message(failures))
 
 lb = pd.DataFrame(rows).set_index("id").sort_values(metric, ascending=ascending)
 print(lb.to_string(), flush=True)
+# ML-1: always score the dummy model (the most common answer / the average) with the same folds, so we can tell
+# whether the winner learned anything. Shown in the race only if it was chosen.
+dummy_cv = None
+if "dummy" in lb.index:
+    dummy_cv = {k: v for k, v in lb.loc["dummy"].items() if k not in ("Model", "TT (Sec)")}
+elif "dummy" in catalog.index:
+    try:
+        pc.create_model("dummy", verbose=False)
+        dummy_cv = cv_mean(pc.pull())
+    except Exception as e:   # never fail a run over the check
+        print(f"  note: could not score the dummy model: {str(e).splitlines()[0]}", flush=True)
 n_select = max(1, ens.get("top_n", 3)) if ens.get("method") in ("blend", "stack") else 1
 top = [trained[m] for m in lb.index[:n_select]]
 best, best_id = top[0], lb.index[0]
@@ -332,6 +348,15 @@ if method and method != "none":
         save_summary()
         print(grid.loc[["Mean", "Std"]].to_string(), flush=True)
 
+# ---------------------------------------------------------------- skill check (ML-1)
+final_cv = next((summary["stages"][st] for st in ("ensemble", "tune", "compare") if summary["stages"].get(st)), {})
+skill = skill_check(task, final_cv, dummy_cv, metric)
+summary["skill"] = {"beats_dummy": skill["beats_dummy"], "dummy": skill["dummy"]}
+summary["skill_warnings"] = [skill["warning"]] if skill["warning"] else []
+if skill["warning"]:
+    print(f"  WARNING: {skill['warning']}", flush=True)
+save_summary()
+
 # ---------------------------------------------------------------- 5. finalize
 progress(88, "Retraining final model on all training data")
 final = pc.finalize_model(best)
@@ -352,7 +377,7 @@ print(f"\nSaved models/model.pkl  ({type(est).__name__})", flush=True)
 # ---------------------------------------------------------------- 6. threshold
 X_all, y_all = train.drop(columns=[d["target"]]), train[d["target"]]
 schema = {"task": task, "target": d["target"], "features": feature_schema(X_all), "threshold": None,
-          "joins": resolved_joins(d.get("joins"))}
+          "joins": resolved_joins(d.get("joins")), "dayfirst": bool(d.get("dayfirst"))}
 thr_cfg = p.get("threshold") or {}
 if task == "classification" and y_all.nunique() == 2:
     pos = sorted(y_all.unique())[-1]
@@ -361,6 +386,12 @@ if task == "classification" and y_all.nunique() == 2:
         schema["threshold"] = float(thr_cfg["value"])
         summary["threshold"] = {"threshold": schema["threshold"], "source": "fixed by you (threshold.value)"}
         print(f"\nUsing your yes/no cut-off: {schema['threshold']}", flush=True)
+    elif thr_cfg.get("optimize", True) and not skill["beats_dummy"]:
+        # moving the cut-off of a model without skill just makes it say "yes" to (almost) everyone (ML-1)
+        schema["threshold"] = 0.5
+        summary["threshold"] = {"threshold": 0.5, "source": "kept 50%: the model does not beat guessing "
+                                                            "(see the warning), so moving the cut-off can't help"}
+        print("\nKeeping the 50% cut-off: the model does not beat the dummy model", flush=True)
     elif thr_cfg.get("optimize", True) and hasattr(final, "predict_proba"):
         progress(89, "Finding the best yes/no cut-off")
         print("\n=== THRESHOLD ===", flush=True)
@@ -387,26 +418,13 @@ if task == "classification" and y_all.nunique() == 2:
                 m = clone(final).fit(Xs.iloc[tr], ys.iloc[tr])
                 oof.iloc[va] = m.predict_proba(Xs.iloc[va])[:, 1]
             mask = oof.notna()
-            res = best_threshold((ys[mask] == pos).values, oof[mask].values, metric=tmetric)
-            # Only move away from 0.5 when it clearly helps AND the gain holds up when the rows are
-            # resampled. On small data a cut-off can win by luck and then lose on the test set.
-            # Also keep 50% when it is itself among the near-best cut-offs (good_range).
-            yt_, pt_ = (ys[mask] == pos).values, oof[mask].values
-            gain_share = None
-            near_best = res["good_range"][0] <= 0.5 <= res["good_range"][1]
-            use = res["score"] > res["default_score"] + 0.005 and not near_best
-            if use:
-                gain_share = threshold_gain_share(yt_, pt_, res["threshold"], tmetric, seed=b["random_state"])
-                use = gain_share >= MIN_GAIN_SHARE
-            schema["threshold"] = res["threshold"] if use else 0.5
-            source = ("optimized on training data (cross-validation)" if use
-                      else "kept 50%: it scores almost as well as the best cut-off" if near_best
-                      else "kept 50%: moving it did not help" if gain_share is None
-                      else f"kept 50%: the gain was not reliable (won in {gain_share:.0%} of resamples)")
-            summary["threshold"] = {**res, "threshold": schema["threshold"], "best_found": res["threshold"],
-                                    "source": source, "gain_share": gain_share, "rows_used": int(mask.sum())}
-            print(f"  {tmetric} at 0.50 = {res['default_score']}, at {res['threshold']:.2f} = {res['score']}"
-                  f" (good range {res['good_range']}, won in {gain_share} of resamples)"
+            # Only move away from 0.5 when it clearly helps AND choosing a cut-off also wins on rows that did not
+            # choose it (cross-fitted, ML-3). On small or weak data a cut-off can win by luck, then lose on the test.
+            res = choose_cutoff((ys[mask] == pos).values, oof[mask].values, metric=tmetric, seed=b["random_state"])
+            schema["threshold"] = res["threshold"]
+            summary["threshold"] = {**res, "rows_used": int(mask.sum())}
+            print(f"  {tmetric} at 0.50 = {res['default_score']}, at {res['best_found']:.2f} = {res['score']}"
+                  f" (good range {res['good_range']}, won on held-out halves in {res['gain_share']} of tries)"
                   f"  -> using {schema['threshold']}", flush=True)
         except Exception as e:  # never fail a whole run over the cut-off
             print(f"  threshold search skipped: {str(e).splitlines()[0]}", flush=True)

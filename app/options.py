@@ -13,6 +13,8 @@ Field types: select, bool, number, text, column, columns, multiselect, json
   show_if          -> field is only shown when another field has a given value
   advanced         -> hidden behind "Show advanced options"
 """
+import sys
+from pathlib import Path
 
 TASK_GUIDE = {
     "classification": {
@@ -131,7 +133,9 @@ MODELS = {
 METRICS = {
     "forecast": [
         {"value": "MASE", "label": "MASE (vs repeating the last season)", "higher_is_better": False,
-         "help": "Below 1 = better than simply repeating the last season. Works across series of any size. Recommended."},
+         "help": "Each series' misses compared with how wrong 'repeat the value from one season earlier' was in that "
+                 "series' own history, averaged over series. Below 1 = better than that simple rule. Works across "
+                 "series of any size. Recommended."},
         {"value": "MAE", "label": "Average miss (MAE)", "higher_is_better": False,
          "help": "Average size of the miss in the target's unit. Big series count more."},
         {"value": "RMSE", "label": "Avoid big misses (RMSE)", "higher_is_better": False,
@@ -147,6 +151,10 @@ METRICS = {
         {"value": "F1", "label": "F1 score", "higher_is_better": True,
          "help": "Balances 'catching the real cases' and 'not raising false alarms'. "
                  "Best default when one answer is much rarer than the other (fraud, churn, disease)."},
+        {"value": "Macro F1", "label": "Macro F1 (every answer counts the same)", "higher_is_better": True,
+         "help": "F1 worked out for each answer separately, then averaged with equal weight, so a rare answer "
+                 "counts as much as a common one. Best for 3+ answers when the rare ones matter. (Plain F1 with "
+                 "3+ answers weights each answer by how common it is.)"},
         {"value": "Accuracy", "label": "Accuracy", "higher_is_better": True,
          "help": "Percent of predictions that are right. Only fair when the answers are roughly balanced "
                  "(e.g. 50/50). With 95% 'no', a model that always says 'no' gets 95% and is useless."},
@@ -266,9 +274,11 @@ FORECAST_MODELS = [
      "help": "Newer zero-shot model that also uses covariates and related series."},
     {"value": "chronos2", "label": "Chronos-2 (Amazon)", "speed": "slow",
      "help": "Largest Chronos-2; best with a GPU."},
-    {"value": "timesfm3", "label": "TimesFM 3 (Google)", "speed": "medium",
+    {"value": "timesfm3", "label": "TimesFM 3 (Google) - non-commercial use only", "speed": "medium",
      "help": "Zero-shot foundation model, 330M parameters, uses covariates natively. Top of the public "
-             "benchmarks in 2026. ~1.3 GB download."},
+             "benchmarks in 2026. ~1.3 GB download. Its weights are licensed by Google for non-commercial, "
+             "non-production use only (testing, research, learning): don't use it for paid work or a live "
+             "system. Not chosen unless you tick it."},
 ]
 
 # ---------------------------------------------------------------- form
@@ -304,6 +314,10 @@ SECTIONS = [
             {"key": "data.stratify", "type": "bool", "label": "Keep class balance in the split", "default": True,
              "tasks": ["classification"],
              "help": "Makes sure the exam has the same mix of answers as the training data. Keep this on."},
+            {"key": "data.drop_ids", "type": "bool", "label": "Leave out ID columns", "default": True,
+             "help": "Columns that identify a row instead of describing it (customer_id, order codes, emails). "
+                     "As inputs, the model would memorise them: great scores in training, bad predictions in real "
+                     "life. Same rule as the columns we pre-ignore after upload. Keep this on."},
             {"key": "data.drop_duplicates", "type": "bool", "label": "Remove duplicate rows", "default": True,
              "help": "Exact copies can land in both training and exam and make scores look better than they are."},
             {"key": "data.split", "type": "select", "label": "How to pick the exam rows", "default": "random",
@@ -327,6 +341,11 @@ SECTIONS = [
              "show_if": {"data.split": "time"},
              "help": "A date (2024-03-01), date-time, or number like a year. Used to order the rows, "
                      "not as an input to the model."},
+            {"key": "data.dayfirst", "type": "bool", "label": "Dates are written day first (31/12/2024)",
+             "default": False, "advanced": True, "show_if": {"data.split": "time"},
+             "help": "Only matters for dates like 03/04/2024: ticked = 3 April, not ticked = 4 March (US order). "
+                     "Dates in several formats in one column are read anyway; if more than 5% still can't be read, "
+                     "the run stops and shows examples instead of quietly dropping rows."},
             {"key": "data.leakage_check", "type": "select", "label": "Check for answer-revealing columns",
              "default": "warn",
              "help": "Some columns are only known AFTER the outcome (e.g. 'refund_amount' when predicting fraud). "
@@ -564,8 +583,9 @@ SECTIONS = [
         "fields": [
             {"key": "threshold.optimize", "type": "bool", "label": "Find the best cut-off", "default": True,
              "tasks": ["classification"],
-             "help": "Tries every cut-off from 1% to 99% on the training data (never the exam) and keeps the best. "
-                     "Only used for two-answer problems."},
+             "help": "Tries every cut-off from 1% to 99% on the training data (never the exam). The best one is used "
+                     "only if a cut-off chosen on half of the training rows also beats 50% on the other half, in 8 "
+                     "of 10 tries, and the model beats guessing; otherwise 50% stays. Only for two-answer problems."},
             {"key": "threshold.metric", "type": "select", "label": "What matters more?", "default": "auto",
              "tasks": ["classification"], "show_if": {"threshold.optimize": True},
              "choices": [
@@ -619,6 +639,11 @@ SECTIONS = [
         "fields": [
             {"key": "forecast.time_column", "type": "column", "nullable": True, "label": "Date / time column",
              "help": "The column with the date or time of each row, e.g. 2024-03-01 or 2024-03-01 14:00."},
+            {"key": "data.dayfirst", "type": "bool", "label": "Dates are written day first (31/12/2024)",
+             "default": False, "advanced": True,
+             "help": "Only matters for dates like 03/04/2024: ticked = 3 April, not ticked = 4 March (US order). "
+                     "Dates in several formats in one column are read anyway; if more than 5% still can't be read, "
+                     "the run stops and shows examples instead of quietly dropping rows."},
             {"key": "forecast.id_column", "type": "column_list", "default": [],
              "exclude": ["forecast.covariates", "forecast.time_column"], "label": "Series columns (optional)",
              "help": "If the file holds several series (one per shop, product, sensor), the column(s) that say which. "
@@ -636,9 +661,10 @@ SECTIONS = [
                          {"value": "W", "label": "Every week"}, {"value": "MS", "label": "Every month"},
                          {"value": "QS", "label": "Every quarter"}, {"value": "YS", "label": "Every year"}]},
             {"key": "forecast.models", "type": "multiselect", "label": "Models to race",
-             "default": ["seasonal_naive", "ets", "lightgbm", "chronos_bolt_small", "timesfm3"],
+             "default": ["seasonal_naive", "ets", "lightgbm", "chronos_bolt_small"],
              "help": "Keep 'Repeat the last season' as a yardstick. Foundation models download once (Chronos-Bolt "
-                     "small ~200 MB, TimesFM 3 ~1.3 GB) and then run offline.",
+                     "small ~200 MB, TimesFM 3 ~1.3 GB) and then run offline. TimesFM 3 is for non-commercial "
+                     "use only.",
              "choices": FORECAST_MODELS},
             {"key": "forecast.metric", "type": "select", "label": "Score that picks the winner", "default": "MASE",
              "choices": METRICS["forecast"],
@@ -678,8 +704,7 @@ PRESETS = [
      "values": {"compare.models": {"classification": ["lr", "dt", "rf", "et", "lightgbm"],
                                    "regression": ["lr", "ridge", "lasso", "rf", "et", "lightgbm"]},
                 "compare.fold": 5, "tune.enabled": True, "tune.n_iter": 20, "ensemble.method": "none",
-                "forecast.models": {"forecast": ["seasonal_naive", "ets", "lightgbm", "chronos_bolt_small",
-                                                 "timesfm3"]},
+                "forecast.models": {"forecast": ["seasonal_naive", "ets", "lightgbm", "chronos_bolt_small"]},
                 "forecast.backtest_windows": 2}},
     {"key": "best", "label": "Best accuracy (slow)",
      "help": "More models, more tuning, and a stacked team of the top 3.",
@@ -689,7 +714,7 @@ PRESETS = [
                 "ensemble.method": "stack", "ensemble.top_n": 3,
                 "forecast.models": {"forecast": ["seasonal_naive", "ets", "dynamic_theta", "lightgbm",
                                                  "direct_lightgbm", "tide", "patchtst", "chronos_bolt_base",
-                                                 "chronos2_small", "toto2_small", "timesfm3"]},
+                                                 "chronos2_small", "toto2_small"]},
                 "forecast.backtest_windows": 3}},
 ]
 
@@ -714,7 +739,8 @@ GOALS = {
     ],
     "multiclass": [
         {"value": "balanced", "label": "Do well on every answer, also the rare ones",
-         "help": "Each answer counts, whatever its size (F1).", "sets": {"compare.sort_metric": "F1"}},
+         "help": "Each answer counts the same, whatever its size (Macro F1).",
+         "sets": {"compare.sort_metric": "Macro F1"}},
         {"value": "accuracy", "label": "Just be right as often as possible",
          "help": "Common answers count most (Accuracy).", "sets": {"compare.sort_metric": "Accuracy"}},
     ],
@@ -752,10 +778,21 @@ RESULT_HELP = {
     "reasons": "Each reason shows a column's value and how much it moved this prediction compared with typical "
                "values from the training data (in percentage points of the chance, or in the target's unit). "
                "It looks at one column at a time, so it is a guide, not proof.",
+    "reasons_approx": "These reasons are approximate: each column is swapped for typical training values one at a "
+                      "time, so effects of two columns together are split or missed, and related columns can share "
+                      "credit. Install the SHAP extra (uv sync --extra shap) for exact values on tree models.",
+    "reasons_exact": "These reasons are exact SHAP values for this tree model: each column's share of the move away "
+                     "from the typical prediction. They still describe the model, not cause and effect in the world.",
+    "leak_limits": "A column can leak even if it is not flagged: the check scores one column at a time, so it misses "
+                   "answers given away by two columns together (like total and paid) and leaks just under the "
+                   "warning level. Ask for each column: would I know it before the outcome?",
     "data_report": "Things worth knowing before training. None of them stops you; each says what to check.",
     "drift": "Values far from what the model saw in training. It still predicts, but for those rows "
              "it is guessing outside its experience. Check units, typos and whether the data source changed.",
     "tuning": "When several models are fine-tuned, the best one after tuning wins, even if it was not first before.",
+    "leakage_preview": "This quick check looked at every row of the file, including the rows kept aside for the final "
+                       "exam, so it is only a preview. The real check runs again on the training rows only when "
+                       "training starts; 'Remove columns that leak' lets that check decide.",
     "leakage": "These columns predict the answer almost perfectly on their own. That usually means they are "
                "recorded after the outcome. If so, ignore them and train again.",
     "classification_metrics": {
@@ -967,7 +1004,27 @@ MODEL_PARAMS_HELP = {
 }
 
 
+def _with_params_defaults(sections: list) -> list:
+    """Field defaults come from params.yaml (the one source of defaults, VAL-3), so the UI, the CLI and the API
+    start from the same values; the "default" written above is only used for keys params.yaml doesn't have."""
+    import copy
+
+    import yaml
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+    import settings
+    params = yaml.safe_load(settings.load()["params_file"].read_text()) or {}
+    out = copy.deepcopy(sections)
+    for f in (f for sec in out for f in sec["fields"] if "default" in f):
+        d = params
+        for k in f["key"].split("."):
+            d = d.get(k, KeyError) if isinstance(d, dict) else KeyError
+        if d is not KeyError:
+            f["default"] = d if d is not None or f["type"] != "column_list" else []
+    return out
+
+
 def all_options() -> dict:
-    return {"task_guide": TASK_GUIDE, "sections": SECTIONS, "presets": PRESETS, "result_help": RESULT_HELP,
+    return {"task_guide": TASK_GUIDE, "sections": _with_params_defaults(SECTIONS), "presets": PRESETS,
+            "result_help": RESULT_HELP,
             "goals": GOALS,
             "model_params": MODEL_PARAMS, "model_params_help": MODEL_PARAMS_HELP}
