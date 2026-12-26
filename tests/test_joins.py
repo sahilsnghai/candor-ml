@@ -124,7 +124,8 @@ def test_forecast_with_joined_holidays_and_prices_and_wrong_series_warning(tmp_p
                      "models": ["seasonal_naive", "lightgbm", "timesfm3"], "backtest_windows": 1}})
     s = out["summary"]
     assert s["forecast"]["covariates"] == ["is_holiday"] and s["forecast"]["past_covariates"] == ["oil"]
-    assert s["warnings"] == [] and out["schema"]["past_covariates"] == ["oil"]
+    from forecasting import license_notes   # the run uses timesfm3: its license note is the only warning (LIC-1)
+    assert s["warnings"] == license_notes(["timesfm3"]) and out["schema"]["past_covariates"] == ["oil"]
     import autogluon.timeseries as ag
     predictor = ag.TimeSeriesPredictor.load(str(tmp_path / "run/models/forecaster"))
     assert predictor.known_covariates_names == ["is_holiday"]                 # oil never as a known future value
