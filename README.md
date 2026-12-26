@@ -876,7 +876,7 @@ A full real-data config: [`examples/store_sales.yaml`](examples/store_sales.yaml
 - **Wrong frequency:** a "How often" finer than the dates (e.g. hourly for daily data) is refused in the first step, with the right frequency named. If no model can be scored on the backtests, training stops with an explanation.
 - **Duplicate models:** `auto_ets` is the same model as `ets` in AutoGluon 1.6, so it is raced only once.
 
-**Store Sales results** (laptop CPU, 5 models, test = 2017-07-31 to 08-15): RMSLE **0.409** with `onpromotion` only, **0.410** with national holidays (known in advance) and oil prices (past-only) joined (no gain: the test days have no national holiday, and promotions already explain most changes); both 31% better than repeating last week, about 11 minutes each, TimesFM 3 the best single model. Step-by-step UI walkthrough, including forecasting Kaggle's real test days: [`docs/HELP.md`](docs/HELP.md) section 12.5.
+**Store Sales results** (laptop CPU, 5 models, test = 2017-07-31 to 08-15): RMSLE **0.409** with `onpromotion` only, **0.410** with national holidays (known in advance) and oil prices (past-only) joined (no gain: the test days have no national holiday, and promotions already explain most changes); both 31% better than repeating last week, 8 and 12 minutes on a laptop CPU, TimesFM 3 the best single model. Step-by-step UI walkthrough, including forecasting Kaggle's real test days: [`docs/HELP.md`](docs/HELP.md) section 12.5.
 
 ## 7. Examples
 
@@ -903,7 +903,8 @@ dvc metrics show
 | 07 | `07_ensemble_stack.yaml` | Binary classification | Stack top 3 models, AUC | ~2 min |
 | 08 | `08_custom_tuning_grid.yaml` | Binary classification | Your own grid search for rf | ~3 min |
 | 09 | `09_try_all_models.yaml` | Binary classification | All models, time budget | ~3 min |
-| kaggle | `examples/kaggle/*.yaml` | Titanic, Telco churn, Insurance | Real Kaggle data with **reference results** to compare against: see `examples/kaggle/EXPECTED_RESULTS.md` | 1–7 min |
+| store sales | `examples/store_sales.yaml`, `examples/store_sales_joined.yaml` | Forecast, 1,782 series | Real Kaggle data, covariates, joins, foundation models | 8–12 min |
+| kaggle | settings in [`docs/HELP.md`](docs/HELP.md) section 12 | Titanic, Telco churn, credit-card fraud, … | Real Kaggle data with **our results** to compare against | 1–7 min |
 
 \*On a normal laptop; varies.
 

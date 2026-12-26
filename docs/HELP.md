@@ -796,7 +796,7 @@ compare: {models: [ridge, rf, et, lightgbm], sort_metric: RMSLE}
 
 | Run | Test RMSLE (2017-07-31 to 08-15) | vs "repeat last week" | Time |
 |---|---|---|---|
-| `store_nbr + family`, `onpromotion` | **0.409** | 31% better | 11 min |
+| `store_nbr + family`, `onpromotion` | **0.409** | 31% better | 8 min |
 | + national holidays (known in advance) + oil prices (past-only), joins | 0.410 | 31% better | 12 min |
 | Mistake: `store_nbr + onpromotion` as series | 0.96 | 2.4× **worse** | 35 min |
 | Mistake: "How often" = every hour | no score (all empty) | – | 20 min wasted |

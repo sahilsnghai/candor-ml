@@ -59,3 +59,11 @@ def test_store_sales_example_matches_results():
     assert [names[n.strip()] for n in published.group(2).split(",")] == plain["models"]
     assert all(m in MODELS for m in plain["models"])
 
+
+def test_example_files_named_in_the_docs_exist():
+    """DOC-2: README and HELP only point at example files that are really in the repo."""
+    named = set()
+    for doc in ("README.md", "docs/HELP.md"):
+        named |= set(re.findall(r"examples/[\w./*-]+", (ROOT / doc).read_text()))
+    missing = [n.rstrip(".") for n in sorted(named) if not list(ROOT.glob(n.rstrip(".")))]
+    assert missing == [], f"the docs name files that don't exist: {missing}"
