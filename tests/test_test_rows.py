@@ -129,3 +129,33 @@ def test_changing_only_exam_rows_changes_no_choice(tmp_path):
         assert a[key] == b[key], f"'{key}' changed when only the exam rows changed:\n{a[key]}\n{b[key]}"
     assert a["fill_values"], "no fill values found in the saved model"
     assert runs["original"]["metrics"] != runs["exam_changed"]["metrics"]   # the exam itself did change
+
+
+# ---------------------------------------------------------------- ML-8: ID columns are not model inputs
+def with_ids(n=200, seed=5):
+    rng = np.random.default_rng(seed)
+    return pd.DataFrame({"customer_id": [f"C{i:05d}" for i in range(n)],            # named like an ID
+                         "code": [f"X{rng.integers(1e9)}-{i}" for i in range(n)],     # text, different in every row
+                         "user_email": [f"u{i % 150}@x.org" for i in range(n)],       # named like an ID, repeats
+                         "area": rng.uniform(40, 200, n).round(3),                    # unique numbers: a measurement
+                         "plan": rng.choice(["basic", "pro"], n),
+                         "y": rng.choice(["yes", "no"], n)})
+
+
+def test_id_columns_are_left_out_on_every_route(tmp_path):
+    """ML-8: an ID (customer_id) lets a model memorise training rows: on the sample churn data it took the exam
+    AUC from 0.80 to 0.56. The UI pre-ignored IDs; the pipeline now leaves them out itself (CLI and API alike),
+    with the same rule as the UI, decided on the training rows."""
+    train, test, checks = ingest(tmp_path, with_ids(), target="y", leakage_check="off")
+    assert checks["id_columns"] == ["customer_id", "code", "user_email"]
+    assert not {"customer_id", "code", "user_email"} & (set(train.columns) | set(test.columns))
+    assert "area" in train.columns and "plan" in train.columns
+    train, _, checks = ingest(tmp_path, with_ids(), target="y", leakage_check="off", drop_ids=False)
+    assert checks["id_columns"] == [] and "customer_id" in train.columns
+
+
+def test_drop_ids_is_validated():
+    from utils import config_errors
+    p = yaml.safe_load((ROOT / "params.yaml").read_text())
+    p["data"]["drop_ids"] = "sometimes"
+    assert any("data.drop_ids" in e for e in config_errors(p))

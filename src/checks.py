@@ -12,12 +12,15 @@ Nothing in here imports PyCaret, so it is fast to import and easy to test.
 - check_columns()        compares new data to that schema before predicting
 - drift_report()         warns when new data looks very different from the training data
 - unusual_rows()         which rows have values the model never saw (per-row drift flag)
+- id_columns()           columns that identify a row (customer_id, codes): not model inputs
 - bootstrap_ci()         confidence range for a test score
 - data_quality()         plain-English data report after upload (duplicates, gaps, outliers, ...)
 - group_report()         test scores per group of a sensitive column (fairness)
 - apply_joins()          adds columns from other files (holidays, prices, store details) by matching key columns
 """
 import warnings
+
+import re
 
 import numpy as np
 import pandas as pd
@@ -704,6 +707,27 @@ def drift_report(df: pd.DataFrame, schema: list, warn_share: float = 0.05) -> li
                 notes.append(f"'{name}': {share(int(unseen.sum()))} have value(s) never seen in training, "
                              f"e.g. {examples}. The model treats them as unknown.")
     return notes
+
+
+ID_NAME = re.compile(r"(^id$|_id$|^id_|uuid|^index$|phone|email|^name$)", re.I)
+
+
+def looks_like_id(s: pd.Series, name) -> bool:
+    """An ID: named like one, or a CODE (one word, no spaces) that is different in every row. A whole number that
+    is unique in every row can be a real measurement (house size on a small file), so it doesn't count (DATA-5);
+    nor do phrases and sentences (those are free text, see find_free_text)."""
+    n = len(s)
+    if ID_NAME.search(str(name)):
+        return True
+    if n <= 20 or s.nunique() != n or pd.api.types.is_numeric_dtype(s):
+        return False
+    return bool((~s.dropna().astype(str).str.contains(r"\s")).mean() >= 0.9)
+
+
+def id_columns(df: pd.DataFrame, columns) -> list:
+    """ML-8: columns that identify a row instead of describing it. As model inputs they let the model memorise
+    the training rows, which hurts real predictions. Decide on the training rows only."""
+    return [c for c in columns if looks_like_id(df[c], c)]
 
 
 def unusual_rows(df: pd.DataFrame, schema: list) -> np.ndarray:

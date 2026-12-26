@@ -49,6 +49,7 @@ from app.users import LOCAL, Users, can_change, can_see
 CODE_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CODE_ROOT / "src"))
 from checks import data_errors, data_quality, leakage_report, parse_time  # noqa: E402
+from checks import looks_like_id as looks_like_id_column  # noqa: E402
 from storage_cleanup import cleanup  # noqa: E402
 from utils import LOWER_IS_BETTER, config_errors  # noqa: E402
 import settings  # noqa: E402
@@ -224,7 +225,6 @@ def clean(v):
 # =====================================================================
 # Datasets
 # =====================================================================
-ID_NAME = re.compile(r"(^id$|_id$|^id_|uuid|^index$|phone|email|^name$)", re.I)
 
 
 def profile(df: pd.DataFrame) -> list:
@@ -234,9 +234,7 @@ def profile(df: pd.DataFrame) -> list:
         s = df[c]
         numeric = pd.api.types.is_numeric_dtype(s)
         nunique = int(s.nunique(dropna=True))
-        # an ID: named like one, or TEXT that is different in every row (codes). A whole number that is unique in
-        # every row can be a real measurement (house size on a small file), so it is not pre-ignored (DATA-5)
-        looks_like_id = bool(ID_NAME.search(str(c))) or (nunique == n and n > 20 and not numeric)
+        looks_like_id = looks_like_id_column(s, c)   # the same rule ingest uses (data.drop_ids, ML-8)
         if numeric and nunique > 20:
             suggested = "regression"
         else:

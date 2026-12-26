@@ -15,6 +15,7 @@ data:
   stratify: true              # keep class ratio same in train/test (classification only)
   drop_columns: []            # ID / useless / leaky columns to remove, e.g. [customer_id]
   drop_duplicates: true       # remove exact duplicate rows
+  drop_ids: true              # leave out ID columns (customer_id, codes): the model would memorise them
   split: random               # random | group | time   (docs/REFERENCE.md 6.2b)
                               #   group: all rows of one group_column value go to train OR test
                               #   time:  oldest rows train, newest rows test

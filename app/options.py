@@ -314,6 +314,10 @@ SECTIONS = [
             {"key": "data.stratify", "type": "bool", "label": "Keep class balance in the split", "default": True,
              "tasks": ["classification"],
              "help": "Makes sure the exam has the same mix of answers as the training data. Keep this on."},
+            {"key": "data.drop_ids", "type": "bool", "label": "Leave out ID columns", "default": True,
+             "help": "Columns that identify a row instead of describing it (customer_id, order codes, emails). "
+                     "As inputs, the model would memorise them: great scores in training, bad predictions in real "
+                     "life. Same rule as the columns we pre-ignore after upload. Keep this on."},
             {"key": "data.drop_duplicates", "type": "bool", "label": "Remove duplicate rows", "default": True,
              "help": "Exact copies can land in both training and exam and make scores look better than they are."},
             {"key": "data.split", "type": "select", "label": "How to pick the exam rows", "default": "random",

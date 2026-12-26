@@ -298,7 +298,8 @@ data:
   target: churn
   test_size: 0.2
   stratify: true
-  drop_columns: [customer_id]
+  drop_columns: []
+  drop_ids: true
   drop_duplicates: true
 ```
 
@@ -310,6 +311,7 @@ data:
 | `stratify` | `true` / `false` | true | Keeps the same class % in train and test. **Always true for classification**, critical when classes are imbalanced. Ignored for regression. |
 | `drop_columns` | list | `[]` | Columns to remove before anything else. Remove: **IDs** (customer_id, phone, name: the model memorises them) and **leaky columns** (anything known only *after* the outcome, like `refund_amount` when predicting fraud). Free text is handled by `free_text` below. |
 | `drop_duplicates` | `true` / `false` | true | Removes exact duplicate rows, checked on the **original** file before `drop_columns` (so two different passengers with the same age and class are not mistaken for duplicates once their names are dropped). Duplicates can land in both train and test and inflate scores. Turn off only if duplicates are real, separate events. |
+| `drop_ids` | `true` / `false` | true | Leaves out **ID columns**: named like an ID (`id`, `*_id`, `uuid`, `email`, `phone`, `name`) or a code (one word, no spaces) that is different in every row. Decided on the training rows; the results list them. The model would otherwise memorise IDs (on the sample churn data, keeping `customer_id` took the exam AUC from 0.80 to 0.56). Whole numbers that differ in every row are kept (they can be measurements). Turn off only if a column named like an ID really describes the row. |
 
 Rows with an empty target are always removed (they can't be learned from).
 

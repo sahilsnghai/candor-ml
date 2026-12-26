@@ -66,6 +66,8 @@ def config_errors(p: dict) -> list:
             errors.append(f"data.split is '{method}', so data.{method}_column is required")
         if split == method and col and col == data.get("target"):
             errors.append(f"data.{method}_column cannot be the target column")
+    if not isinstance(data.get("drop_ids", True), bool):
+        errors.append(f"data.drop_ids must be true or false, got {data.get('drop_ids')!r}")
     if not isinstance(data.get("dayfirst", False), bool):
         errors.append(f"data.dayfirst must be true or false, got {data.get('dayfirst')}")
     if data.get("leakage_check", "warn") not in LEAKAGE_ACTIONS:

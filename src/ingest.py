@@ -8,7 +8,7 @@ import json
 
 import pandas as pd
 
-from checks import apply_joins, data_errors, find_free_text, leakage_report, sample_rows, split_data
+from checks import apply_joins, data_errors, find_free_text, id_columns, leakage_report, sample_rows, split_data
 from utils import ROOT, fail, load_params, progress, write_manifest
 
 p = load_params()
@@ -118,6 +118,17 @@ if text_cols:
                      "this rarely helps")
     print(f"  note: {notes[-1]}")
 
+# 6b. ID columns (customer_id, order codes): they identify a row instead of describing it, so as inputs the
+#     model memorises the training rows (ML-8). Same rule as the UI; decided on the TRAINING rows (rule 2).
+#     Sentences are free text (step 6), not IDs.
+ids = (id_columns(train, [c for c in train.columns if c not in skip and c not in text_cols])
+       if d.get("drop_ids", True) else [])
+if ids:
+    train, test = train.drop(columns=ids), test.drop(columns=ids)
+    notes.append(f"left out ID column(s) {ids}: they identify a row instead of describing it, so the model "
+                 "would memorise them (data.drop_ids: false keeps them)")
+    print(f"  note: {notes[-1]}")
+
 # 7. leakage check - on TRAIN rows only, so the test set stays untouched
 action = d.get("leakage_check", "warn")
 leak, dropped = [], []
@@ -143,7 +154,7 @@ test.to_csv(out / "test.csv", index=False)
 groups_all.loc[test.index].to_csv(out / "test_groups.csv", index=False)   # same row order as test.csv
 json.dump({"split": split, "split_notes": notes, "leakage": leak[:15],
            "suspicious_columns": [r["column"] for r in leak if r["suspicious"]],
-           "dropped_columns": dropped,
+           "dropped_columns": dropped, "id_columns": ids,
            "free_text": free_text, "free_text_action": text_action,
            "text_features": text_cols if text_action == "use" else []},
           open(out / "checks.json", "w"), indent=2)
