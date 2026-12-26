@@ -5,6 +5,7 @@ import sys
 
 import numpy as np
 import pandas as pd
+import pytest
 import yaml
 
 from conftest import ROOT
@@ -48,3 +49,83 @@ def test_free_text_still_found_and_dropped_from_both_parts(tmp_path):
     train, test, checks = ingest(tmp_path, df, target="y", leakage_check="off")
     assert [f["column"] for f in checks["free_text"]] == ["comment"]
     assert "comment" not in train.columns and "comment" not in test.columns
+
+
+# ---------------------------------------------------------------- the general guard (slow: real training)
+def rows_for_guard(n=500, seed=3):
+    rng = np.random.default_rng(seed)
+    x1, x2 = rng.normal(size=n), rng.normal(size=n)
+    y = np.where(x1 + 0.7 * x2 + rng.normal(0, 0.8, n) > 0.3, "yes", "no")
+    x3 = rng.normal(50, 10, n)
+    x3[rng.random(n) < 0.15] = np.nan                       # empty cells: filled from the training rows only
+    return pd.DataFrame({"day": pd.date_range("2023-01-01", periods=n).astype(str), "x1": x1.round(4),
+                         "x2": x2.round(4), "x3": x3.round(2), "plan": rng.choice(["basic", "pro"], n),
+                         "noise": rng.normal(size=n).round(4), "y": y,
+                         "notes": [" ".join(rng.choice(WORDS, 3)) for _ in range(n)]})
+
+
+WORDS = ["late", "fee", "card", "call", "mail", "shop", "loan", "rate", "bank", "cash", "user", "plan"]
+
+
+def change_only_exam_rows(df, exam_share=0.2):
+    """The newest 20% of days are the exam (time split). Change everything in them except the dates."""
+    rng = np.random.default_rng(99)
+    out, exam = df.copy(), df.index[-int(len(df) * exam_share):]
+    out.loc[exam, "y"] = np.where(df.loc[exam, "y"] == "yes", "no", "yes")       # every answer flipped
+    out.loc[exam, "x1"] = rng.normal(100, 50, len(exam)).round(4)               # values far outside training
+    out.loc[exam, "x2"] = rng.permutation(df.loc[exam, "x2"].to_numpy())
+    out.loc[exam, "x3"] = np.nan                                                 # all empty
+    out.loc[exam, "plan"] = "enterprise"                                         # a category never seen
+    out.loc[exam, "noise"] = (out.loc[exam, "y"] == "yes").astype(float)        # gives the answer away
+    out.loc[exam, "notes"] = [" ".join(rng.choice(WORDS, 40)) + f" {i}" for i in range(len(exam))]   # free text
+    return out
+
+
+def model_imputers(run):
+    """The fitted fill values inside the saved PyCaret pipeline (e.g. the median used for empty x3)."""
+    import joblib
+    pipe = joblib.load(run / "models/model.pkl")
+    out = {}
+    for name, step in pipe.steps:
+        inner = getattr(step, "transformer", None)
+        if inner is not None and hasattr(inner, "statistics_"):
+            out[name] = [str(v) for v in inner.statistics_]
+    return out
+
+
+def choices(run):
+    """Everything decided during training, from the run's files (timings left out)."""
+    rd = lambda p: json.loads((run / p).read_text())   # noqa: E731
+    s, checks, schema = rd("reports/summary.json"), rd("data/processed/checks.json"), rd("models/schema.json")
+    board = pd.read_csv(run / "reports/model_comparison.csv").drop(columns=["TT (Sec)"], errors="ignore")
+    cv = {stage: {k: v for k, v in scores.items() if k != "TT (Sec)"} for stage, scores in s["stages"].items()}
+    return {"winner": s["winner"], "final_model": s["final_model"], "threshold": s.get("threshold"),
+            "cv_scores": cv, "skill": s.get("skill"), "tuning": s.get("tuning"),
+            "leaderboard": board.round(6).to_dict("records"),
+            "dropped": checks["dropped_columns"], "suspicious": checks["suspicious_columns"],
+            "leak_scores": checks["leakage"], "free_text": checks["free_text"],
+            "training_stats": schema["features"], "fill_values": model_imputers(run)}
+
+
+@pytest.mark.slow
+def test_changing_only_exam_rows_changes_no_choice(tmp_path):
+    """CLAUDE.md rule 2, end to end: train twice, the second time with every exam row changed (answers flipped,
+    values out of range, all empty, a new category, a column that gives the answer away only in the exam,
+    a short text column that becomes free text only in the exam).
+    The chosen model, cut-off, dropped columns, fill values and CV scores must be identical; only the exam
+    score may change."""
+    from conftest import run_pipeline
+    over = {"data": {"target": "y", "split": "time", "time_column": "day", "test_size": 0.2,
+                     "leakage_check": "drop", "drop_columns": []},
+            "preprocess": {"numeric_imputation": "median"},
+            "compare": {"models": ["lr", "dt", "rf"], "fold": 3},
+            "tune": {"enabled": True, "n_iter": 3}, "reports": {"plots": []}}
+    runs = {}
+    for name, df in (("original", rows_for_guard()), ("exam_changed", change_only_exam_rows(rows_for_guard()))):
+        df.to_csv(tmp_path / f"{name}.csv", index=False)
+        runs[name] = run_pipeline(tmp_path / name, tmp_path / f"{name}.csv", over)
+    a, b = choices(tmp_path / "original"), choices(tmp_path / "exam_changed")
+    for key in a:
+        assert a[key] == b[key], f"'{key}' changed when only the exam rows changed:\n{a[key]}\n{b[key]}"
+    assert a["fill_values"], "no fill values found in the saved model"
+    assert runs["original"]["metrics"] != runs["exam_changed"]["metrics"]   # the exam itself did change
