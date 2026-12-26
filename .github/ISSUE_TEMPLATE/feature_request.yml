@@ -1,0 +1,20 @@
+name: Idea or feature request
+description: Something Candor should do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the problem first, then your idea. "I want to forecast weekly totals from daily rows" helps more than "add option X".
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+  - type: textarea
+    id: honest
+    attributes:
+      label: Could it make results look better than they are?
+      description: Candor's promise is honest results. If your idea touches the test rows, the cut-off or the scores, say how it stays honest.

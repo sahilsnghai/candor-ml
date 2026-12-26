@@ -1,0 +1,39 @@
+name: Bug report
+description: Something doesn't work, or a result looks wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please don't attach private data: a few made-up rows that show the problem are best.
+        Security problem? Don't post it here; see SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+      description: Steps, your settings (params.yaml or the UI choices), and a small example file if you can.
+      render: yaml
+  - type: textarea
+    id: log
+    attributes:
+      label: Error message or the end of the run log
+      render: text
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options: [Web UI, API, CLI (dvc repro / stage scripts), Model server, Docker]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Candor version, operating system and Python version
+      placeholder: "0.6.0, macOS 15, Python 3.11"
