@@ -46,10 +46,10 @@ def locked_run(store, jid="job_locked", forecast=False):
 def everything_a_user_can_read(c, jid):
     """Every GET route about one run (and the lists that include it)."""
     out = []
-    for url in [f"/api/jobs/{jid}", f"/api/jobs/{jid}/results", f"/api/jobs/{jid}/logs", f"/api/jobs",
+    for url in [f"/api/jobs/{jid}", f"/api/jobs/{jid}/results", f"/api/jobs/{jid}/logs", "/api/jobs",
                 f"/api/jobs/{jid}/params", f"/api/jobs/{jid}/schema", f"/api/compare?ids={jid}",
                 f"/api/jobs/{jid}/exam-log", f"/api/jobs/{jid}/plots/forecast.png",
-                f"/api/jobs/{jid}/plots/feature.png", f"/api/registry"]:
+                f"/api/jobs/{jid}/plots/feature.png", "/api/registry"]:
         r = c.get(url)
         out.append((url, r.status_code, r.content))
     z = zipfile.ZipFile(io.BytesIO(c.get(f"/api/jobs/{jid}/bundle").content))

@@ -1,5 +1,4 @@
 """API tests that don't train anything: auth, upload limit, target guess, validation, cleanup."""
-import importlib
 import io
 import json
 import os
@@ -7,8 +6,6 @@ import time
 from pathlib import Path
 
 import pandas as pd
-import pytest
-from fastapi.testclient import TestClient
 
 from conftest import churn_like
 

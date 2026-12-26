@@ -13,7 +13,6 @@ Settings: configuration.json (or the file named by AUTOML_CONFIG), then AUTOML_<
 variables. Every key is listed in configuration.example.json and src/settings.py.
 """
 import copy
-import hmac
 import json
 import os
 import re
@@ -30,7 +29,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 import pandas as pd
 import yaml
@@ -791,7 +790,7 @@ class JobManager:
                     log.write("\nCancelled by user.\n")
                     return
                 if code != 0:
-                    err = next((l for l in reversed(last_lines) if "CONFIG ERROR" in l or "Error" in l),
+                    err = next((ln for ln in reversed(last_lines) if "CONFIG ERROR" in ln or "Error" in ln),
                                last_lines[-1] if last_lines else f"{stage} failed")
                     block = "\n".join(last_lines[-6:])
                     self.update(job_id, status="failed", error=err, error_detail=block,
@@ -974,7 +973,7 @@ def get_logs(job_id: str, offset: int = Query(0, ge=0)):
     data = f.read_bytes()
     chunk = data[offset:].decode("utf-8", errors="replace")
     # progress lines are for the progress bar, not for people
-    chunk = "".join(l for l in chunk.splitlines(keepends=True) if not l.startswith("@@PROGRESS"))
+    chunk = "".join(ln for ln in chunk.splitlines(keepends=True) if not ln.startswith("@@PROGRESS"))
     return PlainTextResponse(chunk, headers={"X-Next-Offset": str(len(data))})
 
 
@@ -1062,7 +1061,7 @@ def download_bundle(job_id: str):
     task = schema.get("task") or jobs.get(job_id).get("task", "classification")
     readme = BUNDLE_README.format(
         task=task,
-        predict_line=(f"out = predict_model(model, data=df, probability_threshold=schema[\"threshold\"])"
+        predict_line=("out = predict_model(model, data=df, probability_threshold=schema[\"threshold\"])"
                       if thr is not None else "out = predict_model(model, data=df)"),
         cutoff_note=(f"Yes/no cut-off: {thr}. The model says \"{schema.get('positive_label')}\" when its chance "
                      f"is at least {thr:.0%}. Loading model.pkl without probability_threshold uses 50% instead."
