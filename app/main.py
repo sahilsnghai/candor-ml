@@ -80,7 +80,7 @@ app = FastAPI(
     title="Auto ML Pipeline API",
     description="Upload a CSV, send params (same shape as params.yaml) as JSON or YAML, "
                 "and train in the background. Poll the job for live progress and results.",
-    version="1.0.0",
+    version=settings.version(),
 )
 if CORS_ORIGINS:
     app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["*"], allow_headers=["*"])

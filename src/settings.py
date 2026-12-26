@@ -51,6 +51,12 @@ class SettingsError(ValueError):
     pass
 
 
+def version() -> str:
+    """Candor's version: the one in pyproject.toml."""
+    import tomllib
+    return tomllib.loads((CODE_ROOT / "pyproject.toml").read_text())["project"]["version"]
+
+
 def env_name(key: str) -> str:
     return ENV_ALIASES.get(key, f"AUTOML_{key.upper()}")
 

@@ -4,6 +4,56 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-26
+
+The project is now **Candor** (package `candor-ml`): "AutoML that tells you the truth about your model". This
+release fixes every finding of the 2026-12-14 review (security, exam honesty, data correctness, ML honesty,
+validation, reliability, privacy, docs) and prepares the public open-source launch.
+
+### Upgrade notes (breaking changes)
+- **Start the server with `python -m app.serve`** (or `./run.sh`). It listens on `127.0.0.1` (this computer only) by
+  default; a network address needs login or `--insecure` (SEC-3). Plain `uvicorn` still works, but without login
+  requests from other computers are refused.
+- **Runtime settings moved to `configuration.json`** (copy `configuration.example.json`); `AUTOML_*` environment
+  variables still override it, and `AUTOML_STORAGE` / `AUTOML_MAX_JOBS` still work (CFG-1).
+- **Paths in API settings are restricted** to uploaded datasets and `data_dirs` (SEC-1). Admins need
+  `allow_any_path_for_admins: true` for other paths. The CLI is unchanged.
+- **Changes sent from other web sites are refused**, and the UI's login cookie is set by `POST /api/auth`
+  (SEC-4). API clients that send `X-API-Key` are not affected.
+- **A model name in use belongs to its first promoter** (SEC-2); real outcomes need the owner, an admin or the
+  name's feedback key (`X-Feedback-Key`).
+- **Defaults changed:** `numeric_imputation: median` and `drop_columns: []` (VAL-3); `timesfm3` is no longer in the
+  forecast defaults or presets (LIC-1, non-commercial license). Runs that relied on the old defaults give
+  different results.
+- **Joined forecast columns are past-only** unless the join has `known_in_advance: true` (ML-6); a joined column in
+  `forecast.covariates` without it is refused.
+- **Stricter checks before training:** unknown model ids, misspelt LightGBM / XGBoost / CatBoost settings,
+  impossible group splits, one-answer or empty targets stop with a message (VAL-1, VAL-2); more than 5%
+  unreadable dates stop the run (DATA-1).
+- **The time split cuts between two dates** (DATA-3), so the exam share can differ slightly from `test_size`
+  (the real share is reported).
+- **Docs moved:** the long README is now `docs/REFERENCE.md`; the README is a short overview. Section numbers are
+  unchanged.
+- Environment variables keep the `AUTOML_` prefix; the folders `src/` and `app/` keep their names.
+
+### Launch
+- **License:** Apache-2.0 (`LICENSE`, `NOTICE`); `docs/THIRD_PARTY.md` lists every dependency and pretrained model
+  license, checked at the source.
+- **Community files:** `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), `SECURITY.md`, issue and
+  pull request templates.
+- **CI** (GitHub Actions, pinned to commit SHAs): ruff + fast tests on Linux and macOS with Python 3.11, a Docker
+  build that must refuse to start without login and answer `/api/health` with the opt-in; nightly slow tests,
+  Kaggle benchmarks (with `KAGGLE_*` secrets) and optional forecasting jobs.
+- **Docker:** slim non-root image with a health check and an `EXTRAS` build arg; `docker-compose.yml` publishes the
+  port on `127.0.0.1` only and keeps storage in a named volume.
+- **Docs:** short launch README, `docs/REFERENCE.md`, `docs/LIMITATIONS.md` (every known limit, with workarounds),
+  `docs/ROADMAP.md` (12 good first issues).
+- **Tests:** changing only the exam rows changes no choice (`tests/test_test_rows.py`); the CLI and the API give
+  identical results for a classification and a regression run (`tests/test_parity.py`); every link in the public
+  docs resolves. Fast suite: 50% → 58% line coverage (`src/` 40% → 49%, `app/` 65% → 71%; stage scripts are
+  covered by the slow tests).
+- Both servers report the version from `pyproject.toml`. Lint with ruff (classic rule set).
+
 ### Review 2026-12-14 fixes
 - **CFG-1:** every runtime setting (storage folder, data folders, host, port, upload limit, parallel jobs, users file, CORS, cleanup, model cache, MLflow, default params file) now comes from one file, `configuration.json` (example: `configuration.example.json`; another file via `AUTOML_CONFIG`). `AUTOML_<KEY>` environment variables still override it. Wrong keys or values stop the server with a plain message. Read by the server, the model server, the scripts and MLflow logging (`src/settings.py`).
 - **SEC-1 (security):** through the API and UI, `data.raw_path` and `data.joins[].path` are accepted only inside an uploaded dataset the user may see or inside `data_dirs` (`configuration.json`, default `data/`), checked after resolving `../` and symbolic links and before the file is opened, so refusals reveal nothing about the file. Admins need `allow_any_path_for_admins`. A `dataset_id` in a training request is now ownership-checked too (before, an editor could train on another editor's upload by id). The CLI is unchanged.
@@ -34,6 +84,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 - **PRIV-1 (no hidden network calls):** forecast runs contacted huggingface.co on every stage (12 requests in the test), even with the weights already downloaded. Stages now switch the Hugging Face libraries to offline mode when every pretrained model they need is in the local cache (0 requests), and say what will be downloaded otherwise. New `scripts/download_models.py`: the explicit download step (models in `params.yaml`, named ones, or `--all`; `--dry-run`). `model_cache_dir` from `configuration.json` now also applies to CLI runs and the script. HELP section 1 says what is downloaded and when.
 - **DOC-1:** `examples/store_sales.yaml` (7 models, 90-minute limit, 1 backtest) now matches the published 5-model setup (seasonal naive, ETS, LightGBM, Chronos-Bolt small, TimesFM 3; 2 backtests), the same as `store_sales_joined.yaml` except the joined columns. A test keeps the examples and the published results in step.
 - **DOC-2 (published numbers re-run after all fixes):** Titanic accuracy / F1 / AUC 0.8101 / 0.7424 / 0.8252 → 0.8045 / 0.7328 / 0.8289 (VAL-3: empty ages now filled with the median; HELP 12.1 already says so); Telco 0.7608 / 0.6122 / 0.8388, cut-off 0.33, unchanged; credit card 0.9993 / 0.7753 / 0.9557, cut-off 0.11, unchanged; Store Sales RMSLE 0.409 → 0.4095 (same when rounded), still 31% better than repeating the last season, TimesFM 3 still the best single model, 8 min instead of 11; Store Sales with joins 0.410 → 0.4102 (ML-6). Also: the README's examples table pointed at `examples/kaggle/` and `EXPECTED_RESULTS.md`, which never existed; it now points at the Store Sales examples and HELP section 12. A test checks that every example file the docs name exists.
+- **DOC-3 (found while testing the new quick start in a fresh clone):** `.gitignore` excluded `dvc.lock`, and DVC refuses to run when its lock file is git-ignored, so the documented `dvc repro` quick start failed in a fresh clone (also in 0.5.0). `dvc.lock` is no longer ignored: commit it, it records the last run's data and settings.
 - **LIC-1 (license, found while writing docs/THIRD_PARTY.md):** TimesFM 3's weights are licensed by Google for non-commercial, non-production use only, but `timesfm3` was in the default forecast models and both presets. It is now never chosen for you: removed from `params.yaml`, the form default and the presets; the model picker says "non-commercial use only"; a run that uses it gets a warning with its results and in the log; `scripts/download_models.py` prints the license note. **Changes results** for forecast runs that relied on the defaults (4 models instead of 5). The Store Sales examples keep it (the published scores used it) with a comment. New `docs/THIRD_PARTY.md` lists every dependency and model license.
 
 ### Added

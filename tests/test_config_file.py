@@ -82,3 +82,13 @@ def test_example_file_is_complete_and_valid(clean_env):
     data = json.loads(example.read_text())
     assert set(data) - {"_comment"} == set(settings.DEFAULTS)
     settings.load(example)
+
+
+def test_servers_report_the_package_version(make_client):
+    """One version number, in pyproject.toml: the API docs of both servers show it."""
+    import tomllib
+    from conftest import ROOT
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    assert make_client().get("/openapi.json").json()["info"]["version"] == version
+    import app.model_server as ms
+    assert ms.app.version == version

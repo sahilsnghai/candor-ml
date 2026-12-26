@@ -20,7 +20,7 @@ COPY src ./src
 COPY scripts ./scripts
 COPY examples ./examples
 COPY docs/HELP.md docs/THIRD_PARTY.md ./docs/
-COPY params.yaml dvc.yaml configuration.example.json LICENSE NOTICE ./
+COPY pyproject.toml params.yaml dvc.yaml configuration.example.json LICENSE NOTICE ./
 RUN mkdir -p storage data && chown candor:candor storage data
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
