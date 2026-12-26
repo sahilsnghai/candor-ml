@@ -29,3 +29,12 @@ predictions.csv
 /dvc.lock
 .dvc/cache/
 .dvc/tmp/
+
+# internal notes: kept locally, not published
+docs/ISSUES.md
+docs/ARCHIVE.md
+docs/FEATURE.md
+docs/PROJECT_MAP.md
+docs/reviews/
+docs/CLAUDE.md
+CLAUDE.md
