@@ -106,6 +106,13 @@ def test_lightgbm_typo_refused():
     assert "num_leavs" in errs and "num_leaves" in errs                       # names the closest valid one
     p["compare"]["model_params"] = {"lightgbm": {"feature_fraction": 0.8, "min_data_in_leaf": 5, "num_leaves": 31}}
     assert config_errors(p) == []                                              # documented aliases are fine
+
+
+def test_xgboost_and_catboost_typos_refused():
+    """VAL-2, the optional models (uv sync --extra extra-models): skipped where they aren't installed, e.g. CI."""
+    pytest.importorskip("xgboost")
+    pytest.importorskip("catboost")
+    p = copy.deepcopy(BASE)
     p["compare"]["models"] = ["lr", "xgboost", "catboost"]
     p["compare"]["model_params"] = {"xgboost": {"eta": 0.1, "max_depth": 4, "colsample_bytre": 0.5},
                                     "catboost": {"depth": 6, "iteratons": 100}}
