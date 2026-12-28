@@ -4,8 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-28
+
+Try Candor in one click: built-in sample data, a prebuilt Docker image, and a README that shows what it is and how
+to run it on the first screen.
+
 ### Docs
-- README: real screenshots of the UI (new run, forecast results, model race, charts) replace the placeholder image.
+- README: a 21-second demo GIF (with an MP4) at the top, and real screenshots of the UI (results, new run, model race,
+  charts) replace the placeholder image.
 
 ### Added
 - **Try it with sample data**: on the empty new-run page, one click loads a small built-in table (customer churn,
@@ -24,7 +30,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 - Quick start docs: a minimal Linux needs `libgomp1` (the Linux version of the Mac `libomp` step). Found by following
   the README on a clean Debian container.
 
+- Store Sales numbers now say which models made them: the default models are about 23% better than repeating last
+  week (RMSLE 0.457); about 30% (RMSLE 0.409) needs TimesFM 3, which is opt-in and non-commercial (README, HELP 12.5,
+  REFERENCE, `examples/store_sales.yaml`).
+
 ### Fixed
+- A forecast's MASE card said "Not better than repeating the value from one season earlier" even when the verdict
+  said the forecast beat "repeat the last season". MASE compares with a one-step guess inside the history; the card
+  now says so and points to the verdict's comparison as the fair one. The RMSLE card has a one-line explanation.
 - The model race note said "'TT (Sec)' is training time", but the column is called "Time (s)".
 
 ## [0.6.0] - 2026-12-26
