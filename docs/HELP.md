@@ -99,7 +99,7 @@ The page opens in **Step by step** mode. You can switch to **All options** at th
 
 **No data yet?** Under the box, **Try it with sample data** has three small made-up tables: customer churn (yes/no), house prices (a number) and daily shop sales (a forecast, only when forecasting is installed). One click loads it, fills in the column to predict and the 30-second "Quick test" settings, and opens the last step: press **Start training**.
 
-**Your data.** Drop a CSV or Excel (.xlsx) file in the box. Excel uploads use the first sheet by default, and the API accepts a `sheet` query parameter with a worksheet name to select another sheet. Older `.xls` files must be saved as `.xlsx` or CSV first. The upload size limit applies to the original file, and compressed Excel contents are also checked before reading. Rules for the file:
+**Your data.** Drop a CSV or Excel (.xlsx) file in the box. Excel files use the first sheet; save old `.xls` files as `.xlsx`. Rules for the file:
 - The first row is the header (column names).
 - One row per example.
 - One column with the answer.
