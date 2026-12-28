@@ -11,7 +11,7 @@ English, on your own computer. It does classification (yes/no, categories), regr
 optional extra, forecasting over time. Most importantly, it **tells you when a model isn't good enough**, instead
 of handing you a number and leaving you to guess whether to trust it.
 
-![Candor's results page](docs/assets/screenshot.svg)
+![Candor's results page for a sales forecast: exam score in plain words, data notes and score cards](docs/assets/sales-run.png)
 
 ---
 
@@ -100,6 +100,24 @@ uv run python scripts/download_models.py    # optional: download the pretrained 
 | **Models in use** | Give a model a stable name, roll back, send real outcomes back and watch live quality |
 | **Join files** | Add columns from other files (holidays, store details) by matching columns, also when predicting |
 | **Run anywhere** | Web UI, REST API (docs at `/docs`), command line with DVC, Docker; optional login with roles |
+
+---
+
+## Screenshots
+
+**Start a run:** drop in a CSV; past runs are listed on the left with their status and score.
+
+![New training run page with the CSV drop area and the list of past runs](docs/assets/home.png)
+
+**Model race:** every model that competed, scored with cross-validation on the training rows, best first.
+Below it, upload new rows to get a prediction for each one.
+
+![Model race table ranking models by F1, with the predict-on-new-data panel above it](docs/assets/multi-model-run.png)
+
+**Charts and exam examples:** each chart says in one line how to read it, followed by real test rows next to what
+the model said.
+
+![ROC curve, confusion matrix and feature importance charts, followed by example rows from the final exam](docs/assets/charts.png)
 
 ---
 
