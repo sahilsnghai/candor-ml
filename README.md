@@ -7,7 +7,9 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/)
 
-![Candor's results page for a Store Sales forecast: the exam result in plain words, data notes and score cards](docs/assets/results.png)
+![Demo: pick the customer churn sample, press Start training, watch the model race fill in, read the verdict and the charts](docs/assets/demo.gif)
+
+<sub>21 seconds, real speed except the training wait. [MP4 version](docs/assets/demo.mp4)</sub>
 
 Give Candor a CSV and the column to predict. It builds, tests and explains a model on your own computer, in plain
 English: yes/no and categories (classification), numbers (regression), and forecasts over time.
@@ -110,6 +112,10 @@ I know this might look like a step backwards. Everyone's talking about AI taking
 ---
 
 ## Screenshots
+
+**Results:** a Store Sales forecast (1,782 series). The exam result in plain words first, then the scores.
+
+![Candor's results page for a Store Sales forecast: the exam result in plain words, data notes and score cards](docs/assets/results.png)
 
 **Start a run:** drop in a CSV. Candor guesses the column to predict, checks for leaks and walks you through the
 settings step by step.
