@@ -3,15 +3,65 @@
 **AutoML that tells you the truth about your model.**
 
 [![CI](https://github.com/sahilsnghai/candor-ml/actions/workflows/ci.yml/badge.svg)](https://github.com/sahilsnghai/candor-ml/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/sahilsnghai/candor-ml)](https://github.com/sahilsnghai/candor-ml/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/)
 
-Upload a table, pick the column to predict, and Candor builds, tests and explains a model for you, in plain
-English, on your own computer. It does classification (yes/no, categories), regression (numbers) and, with an
-optional extra, forecasting over time. Most importantly, it **tells you when a model isn't good enough**, instead
-of handing you a number and leaving you to guess whether to trust it.
-
 ![Candor's results page for a Store Sales forecast: the exam result in plain words, data notes and score cards](docs/assets/results.png)
+
+Give Candor a CSV and the column to predict. It builds, tests and explains a model on your own computer, in plain
+English: yes/no and categories (classification), numbers (regression), and forecasts over time.
+Its main job is to **tell you when a model isn't good enough**. It's made for people who don't write ML code, and for learners.
+
+```bash
+docker run --rm -p 127.0.0.1:8000:8000 -e AUTOML_INSECURE_NETWORK=true -v candor-data:/app/storage ghcr.io/sahilsnghai/candor-ml:latest
+```
+
+Open http://127.0.0.1:8000 and click **[Try it with sample data](#try-it)**. No data or setup needed.
+
+---
+
+## Try it
+
+**With Docker** (the line above). Only this computer can open it: the port is published on `127.0.0.1`. That is
+also why the line needs `AUTOML_INSECURE_NETWORK=true`: inside a container the server has to listen on all
+addresses, and it refuses to do that without login unless you say so. Want other computers to reach it? Switch
+login on first ([Reference, 14.8](docs/REFERENCE.md)). Your runs are kept in the Docker volume `candor-data`.
+For forecasting, use the image `ghcr.io/sahilsnghai/candor-ml:latest-timeseries` (much bigger). With docker compose:
+`docker compose up` (see `docker-compose.yml`).
+
+**With uv** (Python): needs [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs Python 3.11
+for you. On a Mac, also run `brew install libomp` once (LightGBM needs it; get Homebrew from [brew.sh](https://brew.sh)).
+
+```bash
+git clone https://github.com/sahilsnghai/candor-ml.git
+cd candor-ml
+uv sync                                     # installs everything (3-5 minutes the first time)
+uv run python -m app.serve                  # then open http://127.0.0.1:8000
+```
+
+`pip install candor-ml` is **not** supported: Candor needs exact versions of PyCaret, scikit-learn and pandas
+that are pinned in `uv.lock`. Use uv or Docker.
+
+**Then:** on the new-run page, pick one of the sample tables under **Try it with sample data** (customer churn,
+house prices, or daily shop sales with forecasting installed) and press **Start training**. A quick run takes
+about 30 seconds. With your own data: drop in a CSV and follow the steps. Every option has a plain-English
+explanation, and **Help** in the top bar is a full beginner's guide.
+
+Prefer the command line? One settings file, one command:
+
+```bash
+uv run python scripts/make_sample_data.py   # practice files in data/raw/
+uv run dvc init -q                          # once
+uv run dvc repro                            # trains with params.yaml; scores in reports/metrics.json
+```
+
+Forecasting (optional, about 1 GB):
+
+```bash
+uv sync --extra timeseries
+uv run python scripts/download_models.py    # optional: download the pretrained models now, not on first use
+```
 
 ---
 
@@ -40,51 +90,6 @@ I'm a software engineer, not a data scientist. Over the years I've tried many ti
 So I built the tool I wished I'd had. If you understand the basic ideas (what a train/test split is, why overfitting is bad, roughly what a model does), you can use this to build real models, see what each step actually does, and learn as you go. It explains its choices in plain English and tells you honestly when a model isn't good enough, instead of handing you a number and leaving you to figure out whether to trust it.
 
 I know this might look like a step backwards. Everyone's talking about AI taking our jobs, and here I am building a tool that walks you through model building one step at a time. But that's the point. This is for people who still want to understand how it works: how a model actually gets built, what happens at each stage, and what the whole ML process looks like from above.
-
----
-
-## Quick start (5 minutes)
-
-### With uv
-
-Needs [uv](https://docs.astral.sh/uv/getting-started/installation/) (it installs Python 3.11 for you). On a Mac, also
-run `brew install libomp` once (LightGBM needs it; get Homebrew from [brew.sh](https://brew.sh)).
-
-```bash
-git clone https://github.com/sahilsnghai/candor-ml.git
-cd candor-ml
-uv sync                                     # installs everything (3-5 minutes the first time)
-uv run python scripts/make_sample_data.py   # practice files in data/raw/ (churn, fraud, house prices, flowers)
-uv run python -m app.serve                  # then open http://127.0.0.1:8000
-```
-
-Upload `data/raw/churn.csv`, pick `churn` as the column to predict, and follow the steps. Every option has a
-plain-English explanation, and **Help** in the top bar is a full beginner's guide.
-
-Prefer the command line? One settings file, one command:
-
-```bash
-uv run dvc init -q        # once
-uv run dvc repro          # trains with params.yaml; scores in reports/metrics.json
-```
-
-### With Docker
-
-```bash
-git clone https://github.com/sahilsnghai/candor-ml.git
-cd candor-ml
-docker compose up --build                   # then open http://127.0.0.1:8000
-```
-
-Your runs are kept in the Docker volume `candor-storage`. Only this computer can open it. For forecasting, build with
-`EXTRAS=timeseries docker compose up --build`.
-
-### Forecasting (optional)
-
-```bash
-uv sync --extra timeseries                  # AutoGluon + pretrained models (about 1 GB)
-uv run python scripts/download_models.py    # optional: download the pretrained models now, not on first use
-```
 
 ---
 
@@ -137,6 +142,44 @@ Candor stands on the shoulders of great open-source libraries, and uses two of t
 **Use PyCaret or AutoGluon directly** if you write Python and want full control or the last bit of accuracy.
 **Use Candor** if you want a guided, honest first model without writing code, or want to see how model building
 works step by step.
+
+---
+
+## FAQ
+
+**How is this different from using PyCaret or AutoGluon directly?**
+Those are the engines Candor uses, and they're great. Candor adds what you'd otherwise wire up yourself: a web UI
+with plain-English help, guardrails that are on by default (exam lock, no-skill check, careful cut-off, leak and
+drift checks), and reproducible runs that are the same from the UI, the API and the command line. If you write
+Python and want full control, use them directly.
+
+**How is it different from MLJAR, H2O, or cloud AutoML (SageMaker Canvas, Vertex AI)?**
+MLJAR and H2O are mature Python/Java AutoML libraries with strong reports. Candor is younger and smaller, and
+focuses on beginners and on honest scores by default. Cloud AutoML runs on someone else's servers and needs your
+data there; Candor runs only on your computer. See [How it compares](#how-it-compares).
+
+**Does it send my data anywhere?**
+No. Candor has no telemetry and uploads nothing. The only downloads are the pretrained forecasting models (Chronos,
+Toto, TimesFM) from Hugging Face, once, the first time you use one. After that, runs work offline.
+
+**Why Python 3.11 and older scikit-learn?**
+PyCaret 3.3 needs them, and newer versions break it. Adding a second engine to get off this pin is on the
+[roadmap](docs/ROADMAP.md). Docker hides the problem: the image has the right versions.
+
+**Can I use it commercially?**
+Yes, Candor is Apache-2.0. One optional forecasting model, TimesFM 3, is licensed by Google for non-commercial use
+only, so it's off by default and Candor warns when you use it. Details: [THIRD_PARTY.md](docs/THIRD_PARTY.md).
+
+**Can I trust its scores?**
+More than most, not blindly. The test rows never choose anything (a test checks this end to end), every model is
+compared with a no-skill baseline, small exams are flagged, and each score has a likely range. But some leaks and
+data problems can still get through, for example leaks that need two columns together. The full list is in
+[LIMITATIONS.md](docs/LIMITATIONS.md).
+
+**Is it production-ready?**
+For building and testing models on your own computer: yes. The serving parts (models in use, the prediction
+server, monitoring, accounts) work, but they're young and made for one machine. Test them carefully before you
+rely on them.
 
 ---
 
