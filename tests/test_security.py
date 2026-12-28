@@ -228,6 +228,20 @@ def test_insecure_banner_flag(make_client):
     c = make_client(AUTOML_INSECURE_NETWORK="1")
     assert c.get("/api/health").json()["insecure_network"] is True
     assert TestClient(c.app, client=("192.168.1.20", 5000)).get("/api/jobs").status_code == 200   # opted in
+    assert c.get("/api/health").json()["container"] is False                  # the banner's Docker wording is off here
+
+
+def test_docker_refusal_names_the_safe_command(monkeypatch):
+    from app import serve
+    real_exists = serve.Path.exists
+    monkeypatch.setattr(serve.Path, "exists", lambda p: str(p) == "/.dockerenv" or real_exists(p))
+    monkeypatch.delenv("AUTOML_INSECURE_NETWORK", raising=False)
+    try:
+        serve.main(["--host", "0.0.0.0"])
+    except SystemExit as e:
+        assert "-p 127.0.0.1:8000:8000 -e AUTOML_INSECURE_NETWORK=true" in str(e)
+    else:
+        raise AssertionError("it started on 0.0.0.0 without login or the opt-in")
 
 
 # ---------------------------------------------------------------- SEC-4: login cookie and cross-site requests

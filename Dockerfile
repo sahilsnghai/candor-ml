@@ -1,5 +1,6 @@
-# Candor in a container. Build:  docker build -t candor .        (forecasting: --build-arg EXTRAS="timeseries")
-# Run with docker compose (docker-compose.yml): it keeps storage/ on your computer and only this computer can connect.
+# Candor in a container. Published on every version tag (.github/workflows/docker-publish.yml), so usually just:
+#   docker run --rm -p 127.0.0.1:8000:8000 -e AUTOML_INSECURE_NETWORK=true -v candor-data:/app/storage ghcr.io/sahilsnghai/candor-ml:latest
+# Build it yourself:  docker build -t candor .        (forecasting: --build-arg EXTRAS="timeseries")
 FROM python:3.11-slim-bookworm AS build
 COPY --from=ghcr.io/astral-sh/uv:0.11.19 /uv /usr/local/bin/uv
 ARG EXTRAS=""

@@ -1468,8 +1468,11 @@ def help_text():
 def health():
     return {"ok": True, "max_parallel_jobs": MAX_PARALLEL_JOBS, "auth_required": USERS.enabled,
             "max_upload_mb": MAX_UPLOAD_MB,
-            # the UI shows a red banner: login off, and other computers are allowed in
-            "insecure_network": INSECURE_NETWORK and not USERS.enabled}
+            # the UI shows a banner: login off, and other computers are allowed in
+            "insecure_network": INSECURE_NETWORK and not USERS.enabled,
+            # in a container that opt-in is normal (the server must listen on 0.0.0.0): the banner then says
+            # what makes it safe (publishing the port on 127.0.0.1), as the server can't see how it was published
+            "container": Path("/.dockerenv").exists()}
 
 
 @app.post("/api/storage/cleanup", tags=["system"], summary="Delete finished runs / unused datasets older than N days")
