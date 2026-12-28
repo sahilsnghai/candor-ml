@@ -50,13 +50,15 @@ def test_store_sales_example_matches_results():
                      for n in ("store_sales", "store_sales_joined"))
     same = lambda f: {k: v for k, v in f.items() if k != "covariates"}   # noqa: E731
     assert same(plain) == same(joined), "the two Store Sales examples should differ only in the joined columns"
+    # HELP 12.5 publishes two sets of numbers: the default models, and the example (defaults + TimesFM 3)
     help_text = (ROOT / "docs/HELP.md").read_text()
-    published = re.search(r"\*\*Our results\*\* \((\d+) models: ([^;]+);", help_text)
-    assert int(published.group(1)) == len(plain["models"])
-    assert "5 models" in (ROOT / "docs/REFERENCE.md").read_text().split("**Store Sales results**")[1][:120]
+    published = re.search(r"The default models are ([^;]+);\s*`examples/store_sales.yaml` adds \*\*TimesFM 3\*\*", help_text)
     names = {"seasonal naive": "seasonal_naive", "ETS": "ets", "LightGBM": "lightgbm",
-             "Chronos-Bolt small": "chronos_bolt_small", "TimesFM 3": "timesfm3"}
-    assert [names[n.strip()] for n in published.group(2).split(",")] == plain["models"]
+             "Chronos-Bolt small": "chronos_bolt_small"}
+    defaults = [names[n.strip()] for n in re.split(r",| and ", published.group(1)) if n.strip()]
+    assert defaults == yaml.safe_load((ROOT / "params.yaml").read_text())["forecast"]["models"]
+    assert plain["models"] == defaults + ["timesfm3"]
+    assert "default models" in (ROOT / "docs/REFERENCE.md").read_text().split("**Store Sales results**")[1][:200]
     assert all(m in MODELS for m in plain["models"])
 
 

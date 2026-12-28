@@ -19,6 +19,9 @@ Its main job is to **tell you when a model isn't good enough**. It's made for pe
 docker run --rm -p 127.0.0.1:8000:8000 -e AUTOML_INSECURE_NETWORK=true -v candor-data:/app/storage ghcr.io/sahilsnghai/candor-ml:latest
 ```
 
+`AUTOML_INSECURE_NETWORK=true` only lets the server use a network address inside the container. It's safe here because
+the port is published on `127.0.0.1` only, so just this computer can reach it. Don't use `-p 8000:8000` without login.
+
 Open http://127.0.0.1:8000 and click **[Try it with sample data](#try-it)**. No data or setup needed.
 
 ---
@@ -105,6 +108,7 @@ I know this might look like a step backwards. Everyone's talking about AI taking
 | **Data checks** | Leak check on the training rows, free-text detection, mixed date formats, time and group splits that never mix train and test |
 | **Results** | Exam scores with likely ranges, a no-skill check, the yes/no cut-off chosen honestly, fairness per group, reasons per prediction |
 | **Use the model** | Predict a CSV or single rows, with column checks and drift warnings; download a `.zip` with working code |
+| **Real data** | Kaggle Store Sales (1,782 daily series, 16 days ahead): about 23% better than repeating last week with the default models (RMSLE 0.457); about 30% (RMSLE 0.409) with TimesFM 3, which is opt-in and non-commercial |
 | **Models in use** | Give a model a stable name, roll back, send real outcomes back and watch live quality |
 | **Join files** | Add columns from other files (holidays, store details) by matching columns, also when predicting |
 | **Run anywhere** | Web UI, REST API (docs at `/docs`), command line with DVC, Docker; optional login with roles |
@@ -175,7 +179,8 @@ PyCaret 3.3 needs them, and newer versions break it. Adding a second engine to g
 
 **Can I use it commercially?**
 Yes, Candor is Apache-2.0. One optional forecasting model, TimesFM 3, is licensed by Google for non-commercial use
-only, so it's off by default and Candor warns when you use it. Details: [THIRD_PARTY.md](docs/THIRD_PARTY.md).
+only, so it's off by default and Candor warns when you use it. It does help: on Kaggle Store Sales it takes the
+forecast from about 23% to about 30% better than repeating last week. Details: [THIRD_PARTY.md](docs/THIRD_PARTY.md).
 
 **Can I trust its scores?**
 More than most, not blindly. The test rows never choose anything (a test checks this end to end), every model is
