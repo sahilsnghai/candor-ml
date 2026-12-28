@@ -11,7 +11,7 @@
 
 <sub>21 seconds, real speed except the training wait. [MP4 version](docs/assets/demo.mp4)</sub>
 
-Give Candor a CSV and the column to predict. It builds, tests and explains a model on your own computer, in plain
+Give Candor a CSV or Excel (.xlsx) file and the column to predict. It builds, tests and explains a model on your own computer, in plain
 English: yes/no and categories (classification), numbers (regression), and forecasts over time.
 Its main job is to **tell you when a model isn't good enough**. It's made for people who don't write ML code, and for learners.
 
@@ -51,7 +51,7 @@ that are pinned in `uv.lock`. Use uv or Docker.
 
 **Then:** on the new-run page, pick one of the sample tables under **Try it with sample data** (customer churn,
 house prices, or daily shop sales with forecasting installed) and press **Start training**. A quick run takes
-about 30 seconds. With your own data: drop in a CSV and follow the steps. Every option has a plain-English
+about 30 seconds. With your own data: drop in a CSV or Excel (.xlsx) file and follow the steps. Every option has a plain-English
 explanation, and **Help** in the top bar is a full beginner's guide.
 
 Prefer the command line? One settings file, one command:
@@ -121,7 +121,7 @@ I know this might look like a step backwards. Everyone's talking about AI taking
 
 ![Candor's results page for a Store Sales forecast: the exam result in plain words, data notes and score cards](docs/assets/results.png)
 
-**Start a run:** drop in a CSV. Candor guesses the column to predict, checks for leaks and walks you through the
+**Start a run:** drop in a CSV or Excel (.xlsx) file. Candor guesses the column to predict, checks for leaks and walks you through the
 settings step by step.
 
 ![New training run page with a churn dataset loaded, the step-by-step setup and the "Ready to train?" summary](docs/assets/new-run.png)

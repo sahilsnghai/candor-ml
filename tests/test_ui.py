@@ -82,6 +82,27 @@ def test_guided_run_from_upload_to_results(page, tmp_path):
     assert page.locator("#reproduce").count() == 1 and page.locator("#promote").count() == 1
 
 
+def test_xlsx_upload_and_join_in_the_ui(page, tmp_path):
+    import pandas as pd
+    main = tmp_path / "training.xlsx"
+    with pd.ExcelWriter(main, engine="openpyxl") as writer:
+        churn_like(100).to_excel(writer, sheet_name="Main", index=False)
+        churn_like(12).to_excel(writer, sheet_name="Other", index=False)
+    join = tmp_path / "extra.xlsx"
+    pd.DataFrame({"customer_id": range(100), "visits": range(100)}).to_excel(join, index=False)
+    assert ".xlsx" in page.locator("#file").get_attribute("accept")
+    page.set_input_files("#file", str(main))
+    page.wait_for_selector("#target")
+    assert page.input_value("#target") == "churn"
+    page.get_by_text("Sheet: Main", exact=True).wait_for()
+    page.get_by_text("100 rows", exact=True).wait_for()
+    page.click("[data-mode=all]")
+    page.get_by_text("Add columns from other files (optional)").wait_for()
+    page.set_input_files("[data-join-upload]", str(join))
+    page.wait_for_selector(".join-row [data-join-on][data-col=customer_id].checked")
+    assert page.input_value("#target") == "churn"
+
+
 def test_sample_data_in_one_click(page):
     """A first-time visitor with no file: click a sample, press Start, get a result."""
     page.click("[data-sample=churn]")

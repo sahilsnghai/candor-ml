@@ -122,9 +122,9 @@ function renderDataCard() {
       <div class="card-head"><h2>Your data</h2>${d ? `<span class="muted small">ID: <code>${esc(d.dataset_id)}</code></span>` : ""}</div>
       ${d ? datasetSummary(d) : ""}
       <div id="drop" class="drop" ${d ? 'style="padding:16px"' : ""}>
-        <div class="big">${d ? "Upload a different file" : "Drop a CSV file here, or click to choose"}</div>
-        <div class="muted small">One row per example, one column per piece of information, with a header row.</div>
-        <input id="file" type="file" accept=".csv,text/csv" hidden>
+        <div class="big">${d ? "Upload a different file" : "Drop a CSV or Excel (.xlsx) file here, or click to choose"}</div>
+        <div class="muted small">One row per example, one column per piece of information, with a header row. Excel uses the first worksheet by default.</div>
+        <input id="file" type="file" accept=".csv,text/csv,.xlsx" hidden>
       </div>
       ${S.datasets.length ? `<div class="ds-pick"><span class="muted small">or use an uploaded file:</span>
         <select id="ds-select"><option value="">– choose –</option>${options}</select></div>` : ""}
@@ -180,7 +180,7 @@ function datasetSummary(d) {
       <td class="muted">${c.examples.map(esc).join(", ")}</td></tr>`).join("");
   return `
     <div class="row" style="margin-bottom:12px">
-      <span class="tag">📄 ${esc(d.filename)}</span><span class="tag">${d.rows.toLocaleString()} rows</span>
+      <span class="tag">📄 ${esc(d.filename)}</span>${d.sheet ? `<span class="tag">Sheet: ${esc(d.sheet)}</span>` : ""}<span class="tag">${d.rows.toLocaleString()} rows</span>
       <span class="tag">${d.columns_count} columns</span>
       <span class="tag">${missingCols ? `${missingCols} columns have gaps` : "no gaps"}</span>
     </div>
@@ -607,7 +607,7 @@ function renderJoins(f) {
     </div>`;
   }).join("");
   return `${rows}<div class="row" style="margin-top:8px"><button class="btn btn-sm" data-join-add>+ Join a file</button>
-    <label class="btn btn-sm">Upload a file to join<input type="file" accept=".csv" data-join-upload hidden></label></div>`;
+    <label class="btn btn-sm">Upload a file to join<input type="file" accept=".csv,.xlsx" data-join-upload hidden></label></div>`;
 }
 async function loadJoinMeta(id) {
   if (!id || S.joinMeta[id]) return;

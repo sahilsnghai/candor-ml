@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 
 ## [Unreleased]
 
+### Added
+- Excel (.xlsx) uploads for datasets, joins and file predictions, with first-sheet default and optional worksheet name in the API.
+
 ### Fixed
 - Forecast settings offer only numeric columns as values known in advance, including numeric columns from eligible joined files.
 

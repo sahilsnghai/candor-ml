@@ -80,7 +80,7 @@ STAGES = ["ingest", "train", "evaluate"]
 
 app = FastAPI(
     title="Candor API",
-    description="Upload a CSV, send params (same shape as params.yaml) as JSON or YAML, "
+    description="Upload a CSV or Excel (.xlsx) file, send params (same shape as params.yaml) as JSON or YAML, "
                 "and train in the background. Poll the job for live progress and results.",
     version=settings.version(),
 )
@@ -320,6 +320,53 @@ def read_upload(path: Path) -> pd.DataFrame:
     return df
 
 
+def excel_to_csv(source: Path, dest: Path, sheet: Optional[str] = None) -> dict:
+    """Flatten one Excel sheet into the same CSV format used by all pipeline stages."""
+    try:
+        # XLSX files are ZIP archives. Bound the expanded size before parsing to avoid
+        # making a small compressed upload use arbitrarily large amounts of memory.
+        with zipfile.ZipFile(source) as archive:
+            if sum(item.file_size for item in archive.infolist()) > MAX_UPLOAD_MB * 1024 * 1024 * 20:
+                raise HTTPException(413, "the Excel file expands to too much data; save a smaller sheet as CSV")
+        with pd.ExcelFile(source, engine="openpyxl") as workbook:
+            sheets = workbook.sheet_names
+            if not sheets:
+                raise HTTPException(400, "the Excel file has no worksheets")
+            chosen = sheets[0] if sheet is None else sheet
+            if chosen not in sheets:
+                raise HTTPException(400, "that worksheet was not found in the Excel file; choose an existing sheet name")
+            df = workbook.parse(chosen)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(400, "could not read the Excel file; open it in Excel and save a valid .xlsx file") from None
+    if df.empty:
+        raise HTTPException(400, "the Excel worksheet has no data rows; choose a sheet with column names and data")
+    df.to_csv(dest, index=False)
+    return {"sheet": chosen, "sheets": sheets}
+
+
+async def save_table_upload(file: UploadFile, path: Path, sheet: Optional[str] = None) -> tuple[int, dict]:
+    """Apply the upload limit to the original file, then normalize Excel to CSV on disk."""
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix == ".xls":
+        raise HTTPException(400, "older Excel .xls files are not supported; save the file as .xlsx or CSV")
+    if suffix != ".xlsx":
+        if sheet is not None:
+            raise HTTPException(400, "sheet selection is only available for Excel .xlsx files")
+        return await save_upload(file, path), {}
+    source = path.with_suffix(".xlsx")
+    try:
+        size = await save_upload(file, source)
+        meta = await run_in_threadpool(excel_to_csv, source, path, sheet)
+        return size, meta
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    finally:
+        source.unlink(missing_ok=True)
+
+
 def dataset_from_file(path: Path, filename: str, size: int, owner: str) -> dict:
     df = read_upload(path)
     columns = profile(df)
@@ -338,18 +385,20 @@ def dataset_from_file(path: Path, filename: str, size: int, owner: str) -> dict:
     }
 
 
-@app.post("/api/datasets", tags=["datasets"], summary="Upload a CSV file")
-async def upload_dataset(request: Request, file: UploadFile = File(..., description="CSV file with a header row")):
+@app.post("/api/datasets", tags=["datasets"], summary="Upload a CSV or Excel file")
+async def upload_dataset(request: Request, file: UploadFile = File(..., description="CSV or Excel .xlsx file with a header row"),
+                         sheet: Optional[str] = Query(None, description="Excel worksheet name; defaults to the first sheet")):
     dataset_id = new_id("ds")
     folder = DATASETS / dataset_id
     folder.mkdir(parents=True)
     path = folder / "data.csv"
     try:   # any failure, expected or not, leaves no half-made dataset behind (DATA-4)
-        size = await save_upload(file, path)
+        size, table_meta = await save_table_upload(file, path, sheet)
         if not size:
             raise HTTPException(400, "the file is empty: it needs a header row (column names) and at least one row")
         # reading and profiling a big file takes seconds: do it in a worker thread so the server keeps answering (REL-2)
         meta = await run_in_threadpool(dataset_from_file, path, file.filename, size, user_of(request)["name"])
+        meta.update(table_meta)
         write_json(folder / "meta.json", meta)
     except HTTPException:
         shutil.rmtree(folder, ignore_errors=True)
@@ -1192,7 +1241,8 @@ def delete_job(job_id: str):
 @app.post("/api/jobs/{job_id}/predict", tags=["jobs"], summary="Predict new rows with a finished job's model")
 async def predict(job_id: str, file: UploadFile = File(...),
                   format: str = Query("json", pattern="^(json|csv)$"),
-                  explain: bool = Query(False, description="add reason_1..3 (why this prediction) for up to 2000 rows")):
+                  explain: bool = Query(False, description="add reason_1..3 (why this prediction) for up to 2000 rows"),
+                  sheet: Optional[str] = Query(None, description="Excel worksheet name; defaults to the first sheet")):
     j = jobs.get(job_id)
     run = jobs.path(job_id)
     if j["status"] != "completed" or not model_ready(run):
@@ -1201,7 +1251,7 @@ async def predict(job_id: str, file: UploadFile = File(...),
     pred_dir = run / "predictions"
     pred_dir.mkdir(exist_ok=True)
     inp, out = pred_dir / f"{pid}_input.csv", pred_dir / f"{pid}_predictions.csv"
-    await save_upload(file, inp)
+    await save_table_upload(file, inp, sheet)
     env = {**os.environ, "PIPELINE_RUN_DIR": str(run), "PYTHONWARNINGS": "ignore"}
     # predict.py loads the model (seconds): wait for it in a worker thread so the server keeps answering (REL-2)
     res = await run_in_threadpool(subprocess.run, [sys.executable, str(CODE_ROOT / "src/predict.py"), "--input",

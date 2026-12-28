@@ -99,11 +99,11 @@ The page opens in **Step by step** mode. You can switch to **All options** at th
 
 **No data yet?** Under the box, **Try it with sample data** has three small made-up tables: customer churn (yes/no), house prices (a number) and daily shop sales (a forecast, only when forecasting is installed). One click loads it, fills in the column to predict and the 30-second "Quick test" settings, and opens the last step: press **Start training**.
 
-**Your data.** Drop a CSV file in the box. Rules for the file:
+**Your data.** Drop a CSV or Excel (.xlsx) file in the box. Excel files use the first sheet; save old `.xls` files as `.xlsx`. Rules for the file:
 - The first row is the header (column names).
 - One row per example.
 - One column with the answer.
-- Commas between values (normal CSV).
+- Commas between values (for CSV files).
 
 You see the number of rows and columns, and a table of every column. Columns that look like IDs are marked and ignored automatically: columns named like an ID (customer_id, phone, email) and text codes that differ in every row. A whole-number column is never treated as an ID just because every value is different (it could be a size or a price); untick or tick any column yourself.
 
@@ -559,7 +559,7 @@ Set them in **Fixed settings per model** (`compare.model_params`), or let tuning
 
 ## 10. Using your model after training
 
-- **Predict a file:** results page → **Use the model on new data** → upload a CSV with the same columns (the answer column is not needed). Columns are checked first: a missing column or text in a number column gives a clear error.
+- **Predict a file:** results page → **Use the model on new data** → upload a CSV or Excel (.xlsx) file with the same columns (the answer column is not needed). Columns are checked first: a missing column or text in a number column gives a clear error.
 - **Drift warnings:** if new values are far from the training data (a price 80 times bigger, a new category), you get a "please check" note. The prediction still runs.
 - **Why this prediction?** Tick **Explain each prediction**. Each row gets 3 reasons, for example `tenure = 2 (+31 pts)`: this value raised the chance of "yes" by 31 percentage points compared with typical values. With the optional `shap` extra, tree models get exact SHAP values.
 - **Download:** the .zip has the model, its settings (including the cut-off) and a README with working code.

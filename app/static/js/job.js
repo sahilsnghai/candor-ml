@@ -343,8 +343,8 @@ async function renderResults(job) {
     ${r.test_locked ? "" : `<div class="card"><details id="exam-log-box"><summary>Exam details (per-answer report, fairness lines)</summary><pre class="log" id="exam-log"></pre></details></div>`}
     <div class="card" id="predict-card">
       <h2>Use the model on new data</h2>
-      <p class="intro small">${task === "forecast" ? `Upload the history (same columns as the training file, ideally up to today). You get the next ${(sm.forecast || {}).horizon ?? ""} steps for every series with an 80% range.${(sm.forecast || {}).covariates && sm.forecast.covariates.length ? ` This model uses ${esc(sm.forecast.covariates.join(", "))}: add the future rows with those filled in and “${esc(target)}” empty.` : ""}` : `Upload a CSV with the same columns as your training file. The “${esc(target)}” column is not needed. You get a prediction for every row.`}</p>
-      <div class="row"><input type="file" id="pred-file" accept=".csv">
+      <p class="intro small">${task === "forecast" ? `Upload the history (same columns as the training file, ideally up to today). You get the next ${(sm.forecast || {}).horizon ?? ""} steps for every series with an 80% range.${(sm.forecast || {}).covariates && sm.forecast.covariates.length ? ` This model uses ${esc(sm.forecast.covariates.join(", "))}: add the future rows with those filled in and “${esc(target)}” empty.` : ""}` : `Upload a CSV or Excel (.xlsx) file with the same columns as your training file. The “${esc(target)}” column is not needed. You get a prediction for every row.`}</p>
+      <div class="row"><input type="file" id="pred-file" accept=".csv,.xlsx">
         ${task === "forecast" ? "" : `<label class="small"><input type="checkbox" id="pred-explain"> Explain each prediction (slower)</label>`}
         <button class="btn btn-primary" id="pred-btn">Predict</button></div>
       <div id="pred-out" style="margin-top:12px"></div>
@@ -374,7 +374,7 @@ async function renderResults(job) {
 
 async function predict(jobId) {
   const f = $("#pred-file").files[0], out = $("#pred-out");
-  if (!f) { toast("Choose a CSV file first"); return; }
+  if (!f) { toast("Choose a CSV or Excel file first"); return; }
   out.innerHTML = `<span class="spinner"></span> Predicting…`;
   const fd = new FormData();
   fd.append("file", f);

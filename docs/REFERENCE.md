@@ -1160,7 +1160,7 @@ Note: plain `predict_model` uses the 50% cut-off. To use the saved one (and the 
 | `'when': 30 of 300 values (10%) could not be read as dates, e.g. [...]` | Some dates are typos or in a format pandas can't read. Fix or empty them in the file. If dates are written day first (31/12/2024), set `data.dayfirst: true`. |
 | UI asks for an "access token" | Login is switched on (`api_token` or user accounts in `configuration.json`); ask whoever runs the server for your token. |
 | Upload fails with "larger than the … MB limit" | Raise `max_upload_mb` in `configuration.json` and restart the server. |
-| Upload fails with "no rows", "doesn't look like a CSV text file" or "need at least 2 columns" | The file is empty, only has a header, is an Excel / zip file, or uses `;` or tabs between values | Save it from your spreadsheet as **CSV (comma-separated)** with a header row and data rows |
+| Upload fails with "no rows", "doesn't look like a CSV text file" or "need at least 2 columns" | The file is empty, only has a header, is an unsupported spreadsheet / zip file, or uses `;` or tabs between values | Save it from your spreadsheet as **CSV (comma-separated)** with a header row and data rows |
 
 ---
 
@@ -1270,9 +1270,11 @@ By default only **this computer** can open it (`127.0.0.1`). To let others on yo
 
 All endpoints are under `/api`. Full schemas and a "Try it out" button are at `/docs`.
 
+For Excel uploads, the optional `sheet` query parameter selects an existing worksheet by its name (URL-encode spaces and other special characters). If omitted, the first worksheet is used. `sheet` is only accepted for `.xlsx` files. The upload size limit applies to the original file, and compressed Excel contents are checked before reading.
+
 | Method | Endpoint | What it does |
 |---|---|---|
-| `POST` | `/api/datasets` | Upload a CSV (form field `file`, max `max_upload_mb`). Returns `dataset_id`, `path`, rows, column profile, `suggested_target`, preview. |
+| `POST` | `/api/datasets` | Upload a CSV or Excel `.xlsx` (form field `file`, max `max_upload_mb`; optional `?sheet=WorksheetName` for Excel). Returns `dataset_id`, `path`, rows, column profile, `suggested_target`, preview, and Excel `sheet` and `sheets` metadata. |
 | `GET` | `/api/datasets/{dataset_id}/checks?target=&task=` | Leakage check before training (each column's stand-alone score, the `suspicious` list) and the data report (`quality`: duplicates, constant / mostly empty columns, outliers, correlated pairs, target balance, plain-English `notes`) |
 | `GET` | `/api/datasets` | List uploaded datasets |
 | `GET` | `/api/datasets/{dataset_id}` | Column profile + preview |
@@ -1301,7 +1303,7 @@ All endpoints are under `/api`. Full schemas and a "Try it out" button are at `/
 | `GET` | `/api/jobs/{job_id}/plots/{file}` | A chart (PNG) |
 | `GET` | `/api/jobs/{job_id}/model` | Download `model.pkl` (predicts at 50% on its own) |
 | `GET` | `/api/jobs/{job_id}/bundle` | Download a `.zip`: `model.pkl`, `schema.json` (columns, normal values, cut-off), `params.yaml`, `README.txt` with code that applies the cut-off |
-| `POST` | `/api/jobs/{job_id}/predict` | Upload a CSV (`file`), get predictions as JSON (`?format=csv` for a file). Columns are checked first; `notes` lists column and drift warnings. `?explain=true` adds `reason_1..3` (first 2000 rows). |
+| `POST` | `/api/jobs/{job_id}/predict` | Upload a CSV or Excel `.xlsx` (`file`, optional `?sheet=WorksheetName` for Excel), get predictions as JSON (`?format=csv` for a file). Columns are checked first; `notes` lists column and drift warnings. `?explain=true` adds `reason_1..3` (first 2000 rows). |
 | `POST` | `/api/jobs/{job_id}/predict-rows` | **Real-time:** `{"rows": [{col: value, ...}]}` → predictions as JSON. The model stays loaded after the first call (milliseconds after that). `"explain": true` adds `reason_1..3` and structured `reasons` (`effect` = change in the chance, or in the predicted value); up to 500 rows. |
 | `GET` | `/api/jobs/{job_id}/schema` | Columns, types and yes/no cut-off the model expects |
 | `GET` | `/api/compare?ids=a,b` | Side-by-side runs: CV + test scores with confidence ranges, cut-off, leakage flags, every setting that differs |
