@@ -4,6 +4,7 @@ pycaret==3.3.2
 scikit-learn==1.4.2
 numpy==1.26.4
 pandas==2.1.4
+openpyxl>=3.1.5
 dvc>=3.0
 pyyaml>=6.0
 six                 # needed by pycaret plots on fresh installs

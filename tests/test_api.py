@@ -18,6 +18,101 @@ def upload(client, df, **kw):
     return client.post("/api/datasets", files={"file": ("d.csv", csv_bytes(df), "text/csv")}, **kw)
 
 
+def xlsx_bytes(**sheets):
+    out = io.BytesIO()
+    with pd.ExcelWriter(out, engine="openpyxl") as writer:
+        for name, df in sheets.items():
+            df.to_excel(writer, sheet_name=name, index=False)
+    return out.getvalue()
+
+
+def upload_xlsx(client, data, name="d.xlsx", **kw):
+    return client.post("/api/datasets", files={"file": (name, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}, **kw)
+
+
+def test_xlsx_upload_profiles_and_normalizes_to_csv(make_client, tmp_path):
+    c = make_client()
+    df = churn_like(100)
+    r = upload_xlsx(c, xlsx_bytes(Data=df), name="data.XLSX")
+    assert r.status_code == 200, r.text
+    meta = r.json()
+    assert meta["rows"] == 100 and meta["suggested_target"] == "churn"
+    assert meta["sheet"] == "Data" and meta["sheets"] == ["Data"]
+    folder = tmp_path / "storage/datasets" / meta["dataset_id"]
+    pd.testing.assert_frame_equal(pd.read_csv(folder / "data.csv"), df)
+    assert sorted(p.name for p in folder.iterdir()) == ["data.csv", "meta.json"]
+    report = c.get(f"/api/datasets/{meta['dataset_id']}/checks", params={"target": "churn", "task": "classification"})
+    assert report.status_code == 200 and "quality" in report.json()
+
+
+def test_xlsx_sheet_default_and_named_selection(make_client):
+    c = make_client()
+    data = xlsx_bytes(First=churn_like(20), Other=churn_like(45))
+    default = upload_xlsx(c, data).json()
+    assert default["sheet"] == "First" and default["rows"] == 20
+    assert default["sheets"] == ["First", "Other"]
+    r = upload_xlsx(c, data, params={"sheet": "Other"})
+    assert r.status_code == 200 and r.json()["rows"] == 45 and r.json()["sheet"] == "Other"
+    invalid = upload_xlsx(c, data, params={"sheet": "Missing"})
+    assert invalid.status_code == 400 and "sheet" in invalid.json()["detail"].lower()
+
+
+def test_xlsx_size_limit_and_invalid_workbooks_leave_no_dataset(make_client, tmp_path):
+    c = make_client(AUTOML_MAX_UPLOAD_MB="0.001")
+    r = upload_xlsx(c, xlsx_bytes(Data=churn_like(30)))
+    assert r.status_code == 413
+    assert list((tmp_path / "storage/datasets").iterdir()) == []
+    c = make_client()
+    broken = upload_xlsx(c, b"not a workbook")
+    assert broken.status_code == 400 and "Excel" in broken.json()["detail"]
+    old = upload_xlsx(c, b"old binary excel", name="data.xls")
+    assert old.status_code == 400 and ".xlsx" in old.json()["detail"]
+    assert not list((tmp_path / "storage/datasets").iterdir())
+
+
+def test_xlsx_expanded_upload_limit(make_client, tmp_path):
+    import zipfile
+    c = make_client(AUTOML_MAX_UPLOAD_MB="0.01")
+    compressed = io.BytesIO()
+    with zipfile.ZipFile(compressed, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("xl/worksheets/sheet1.xml", " " * (250 * 1024))
+    assert len(compressed.getvalue()) < 0.01 * 1024 * 1024
+    response = upload_xlsx(c, compressed.getvalue())
+    assert response.status_code == 413 and "expands" in response.json()["detail"]
+    assert not list((tmp_path / "storage/datasets").iterdir())
+
+
+def test_xlsx_empty_sheet_and_csv_sheet_parameter_are_rejected(make_client, tmp_path):
+    c = make_client()
+    data = xlsx_bytes(Empty=pd.DataFrame(columns=["feature", "target"]))
+    r = upload_xlsx(c, data)
+    assert r.status_code == 400 and "no data rows" in r.json()["detail"]
+    assert upload(c, churn_like(10), params={"sheet": "Other"}).status_code == 400
+    assert not list((tmp_path / "storage/datasets").iterdir())
+
+
+def test_xlsx_prediction_uses_selected_sheet_as_csv(make_client, monkeypatch, tmp_path):
+    import subprocess
+    import app.main as m
+    c = make_client()
+    fake_run(tmp_path / "storage", "job_excel", "ds_1", cv=0.6, test_f1=0.6, locked=False)
+    model_dir = tmp_path / "storage/runs/job_excel/models"
+    model_dir.mkdir()
+    (model_dir / "model.pkl").write_bytes(b"")
+
+    def predict_from_csv(cmd, **kw):
+        path = Path(cmd[cmd.index("--input") + 1])
+        assert path.suffix == ".csv" and not path.with_suffix(".xlsx").exists()
+        assert pd.read_csv(path)["feature"].tolist() == [5, 6]
+        Path(cmd[cmd.index("--output") + 1]).write_text("prediction_label\nyes\nno\n")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(m.subprocess, "run", predict_from_csv)
+    workbook = xlsx_bytes(First=pd.DataFrame({"feature": [1]}), Other=pd.DataFrame({"feature": [5, 6]}))
+    r = c.post("/api/jobs/job_excel/predict", params={"sheet": "Other"}, files={"file": ("new.xlsx", workbook)})
+    assert r.status_code == 200 and r.json()["rows"] == 2, r.text
+
+
 def test_no_token_needed_by_default(make_client):
     c = make_client()
     assert c.get("/api/jobs").status_code == 200
