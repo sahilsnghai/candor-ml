@@ -146,7 +146,7 @@ function samplesBlock() {
   return `<div class="samples" id="samples"><div class="small"><b>No data at hand? Try it with sample data:</b></div>
     <div class="sample-list">${S.samples.map((x) => `
       <button class="sample" data-sample="${esc(x.key)}"><b>${esc(x.label)}</b><span class="small muted">${esc(x.help)}</span></button>`).join("")}</div>
-    <div class="small muted">The column to predict and the quick 30-second settings are filled in for you: just press <b>Start training</b>.</div></div>`;
+    <div class="small muted">The column to predict, the quick settings and two charts are filled in for you: just press <b>Start training</b>.</div></div>`;
 }
 
 async function useSample(key) {

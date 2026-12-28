@@ -82,7 +82,7 @@ Read this once. Every later part uses these words.
 
 ### 3.1 Start
 
-On a Mac, first run `brew install libomp` once (a library LightGBM needs; get Homebrew from https://brew.sh).
+On a Mac, first run `brew install libomp` once (a library LightGBM needs; get Homebrew from https://brew.sh). On a minimal Linux (a server or a slim container), run `sudo apt install libgomp1` once for the same reason.
 
 ```bash
 git clone https://github.com/sahilsnghai/candor-ml.git && cd candor-ml   # get the code (once)

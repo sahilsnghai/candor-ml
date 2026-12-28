@@ -10,7 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 ### Added
 - **Try it with sample data**: on the empty new-run page, one click loads a small built-in table (customer churn,
   house prices, or daily shop sales when forecasting is installed), fills in the column to predict and the Quick test
-  preset, and opens "Review and start". API: `GET /api/samples`, `POST /api/samples/{key}` (not for viewers).
+  preset (plus two charts), and opens "Review and start". API: `GET /api/samples`, `POST /api/samples/{key}` (not for viewers).
   `scripts/make_sample_data.py` also makes `sales.csv`.
 - **Prebuilt Docker images** on every version tag: `ghcr.io/sahilsnghai/candor-ml:<version>` and `:latest`
   (classification and regression), `:latest-timeseries` with forecasting, for Intel/AMD and ARM. `docker-compose.yml`
@@ -21,6 +21,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 - In Docker, the start-up refusal (no login, no opt-in) prints the exact safe `docker run` command, and the UI's
   login-off banner is an amber note saying it's safe when the port is published on 127.0.0.1 (still red outside
   Docker). `/api/health` has a new `container` field.
+- Quick start docs: a minimal Linux needs `libgomp1` (the Linux version of the Mac `libomp` step). Found by following
+  the README on a clean Debian container.
 
 ### Fixed
 - The model race note said "'TT (Sec)' is training time", but the column is called "Time (s)".

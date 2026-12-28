@@ -31,7 +31,8 @@ For forecasting, use the image `ghcr.io/sahilsnghai/candor-ml:latest-timeseries`
 `docker compose up` (see `docker-compose.yml`).
 
 **With uv** (Python): needs [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs Python 3.11
-for you. On a Mac, also run `brew install libomp` once (LightGBM needs it; get Homebrew from [brew.sh](https://brew.sh)).
+for you. LightGBM needs OpenMP: on a Mac run `brew install libomp` once (get Homebrew from [brew.sh](https://brew.sh));
+on a minimal Linux (servers, slim containers) run `sudo apt install libgomp1` (most desktops already have it).
 
 ```bash
 git clone https://github.com/sahilsnghai/candor-ml.git

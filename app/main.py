@@ -365,9 +365,11 @@ async def upload_dataset(request: Request, file: UploadFile = File(..., descript
 SAMPLES_DIR = Path(__file__).parent / "samples"
 SAMPLES = {
     "churn": {"file": "churn.csv", "label": "Customer churn", "task": "classification", "target": "churn",
-              "help": "Will a customer leave? A yes/no question (classification).", "settings": {}},
+              "help": "Will a customer leave? A yes/no question (classification).",
+              "settings": {"reports.plots": ["confusion_matrix", "feature"]}},   # the quick preset has no charts
     "house": {"file": "house.csv", "label": "House prices", "task": "regression", "target": "price_lakh",
-              "help": "What will a house sell for? A number (regression).", "settings": {}},
+              "help": "What will a house sell for? A number (regression).",
+              "settings": {"reports.plots": ["error", "feature"]}},
     "sales": {"file": "sales.csv", "label": "Daily shop sales", "task": "forecast", "target": "sales",
               "help": "How much will 3 shops sell in the next 14 days? (forecasting)",
               "settings": {"forecast.time_column": "date", "forecast.id_column": "shop", "forecast.horizon": 14,

@@ -8,7 +8,7 @@ issue: see [SECURITY.md](SECURITY.md).
 
 ## Set up (5 minutes)
 
-On a Mac, first run `brew install libomp` once (LightGBM needs it).
+On a Mac, first run `brew install libomp` once (LightGBM needs it). On a minimal Linux: `sudo apt install libgomp1`.
 
 ```bash
 git clone https://github.com/sahilsnghai/candor-ml.git && cd candor-ml

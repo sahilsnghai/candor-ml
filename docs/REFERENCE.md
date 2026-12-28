@@ -156,6 +156,7 @@ candor-ml/
 | **Python 3.11** (or `uv`, which installs it for you) | PyCaret 3.x does **not** install on Python 3.12 or newer | `python --version` |
 | **Git** | DVC needs a Git repo; versions your code | `git --version` |
 | **Mac only: `libomp`** | LightGBM / XGBoost need OpenMP, which macOS doesn't include. Install once with [Homebrew](https://brew.sh): `brew install libomp` | `brew list libomp` |
+| **Minimal Linux: `libgomp1`** | The same OpenMP library. Desktops usually have it; servers and slim containers may not: `sudo apt install libgomp1` (Debian/Ubuntu) | `ldconfig -p \| grep libgomp` |
 | ~2 GB free disk | PyCaret pulls in many libraries | |
 | A code editor (VS Code) | To edit `params.yaml` | |
 | Basic idea of a CSV / pandas | To understand your data | |
@@ -1130,6 +1131,7 @@ Note: plain `predict_model` uses the 50% cut-off. To use the saved one (and the 
 |---|---|
 | `pip install pycaret` fails, or `Failed to build pmdarima ... No module named 'numpy'` | You're on Python 3.12+ (no ready-made wheels). Use Python 3.11: `uv sync` (step 5.2) does this for you. |
 | Mac: `OSError: dlopen(... lib_lightgbm.dylib) Library not loaded: @rpath/libomp.dylib` | `brew install libomp` (install Homebrew from brew.sh first if needed), then run again |
+| Linux: `OSError: libgomp.so.1: cannot open shared object file` | `sudo apt install libgomp1` (Debian/Ubuntu), then run again |
 | UI: page loads but nothing works / `Address already in use` | Another server is on that port: use `--port 8001` |
 | UI: run stuck on "queued" | Another run is training (one at a time). Wait, or stop it. |
 | `ERROR: failed to initiate DVC - '.dvc' exists` | Harmless: DVC is already set up in this folder. Skip `dvc init`. |
