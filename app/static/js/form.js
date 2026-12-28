@@ -452,8 +452,9 @@ function renderField(f) {
     // a column can't be in two roles (e.g. a series column AND a column known in advance)
     const taken = new Set((f.exclude || []).flatMap((k) => [].concat(S.form[k] || [])));
     // ML-6: joined columns that are not known in advance are past-only information, never "known in advance"
-    const pastOnly = f.key === "forecast.covariates" ? new Set(joinedColumns(true)) : new Set();
-    const cols = allColumns().filter((c) => c !== S.form["data.target"] && !taken.has(c) && !pastOnly.has(c));
+    const isCovariatePicker = f.key === "forecast.covariates";
+    const pastOnly = isCovariatePicker ? new Set(joinedColumns(true)) : new Set();
+    const cols = allColumns(isCovariatePicker).filter((c) => c !== S.form["data.target"] && !taken.has(c) && !pastOnly.has(c));
     input = `${pastOnly.size ? `<div class="small muted">Columns from joined files not marked “known in advance” (${[...pastOnly].map(esc).join(", ")}) are used as past-only information automatically.</div>` : ""}<div class="col-chips">${cols.map((c) => `<span class="col-chip pick ${sel.has(c) ? "checked" : ""}" data-list="${f.key}" data-col="${esc(c)}">${esc(c)}</span>`).join("")}</div>`;
   } else if (f.type === "model_params") {
     input = renderModelParams(f);
@@ -561,17 +562,20 @@ function bindForm() {
 
 // ---------------------------------------------------------------- joins: columns from other files
 S.joinMeta = S.joinMeta || {};   // dataset id -> its meta (columns), loaded when picked
-function joinedColumns(onlyNotKnown) {
+function joinedColumns(onlyNotKnown, onlyNumeric = false) {
   return (S.form["data.joins"] || []).filter((j) => !onlyNotKnown || !j.known_in_advance).flatMap((j) => {
     const meta = S.joinMeta[j.dataset_id];
     if (!meta) return [];
     const on = j.on || [];
-    const cols = j.duplicates === "count" ? ["count"] : meta.columns.map((c) => c.name).filter((c) => !on.includes(c));
+    const cols = j.duplicates === "count" ? ["count"] : meta.columns
+      .filter((c) => !on.includes(c.name) && (!onlyNumeric || c.kind === "number"))
+      .map((c) => c.name);
     return cols.map((c) => `${j.prefix || ""}${c}`).concat(j.indicator ? [j.indicator] : []);
   });
 }
-function allColumns() {
-  return [...new Set((S.dataset ? S.dataset.columns.map((c) => c.name) : []).concat(joinedColumns()))];
+function allColumns(onlyNumeric = false) {
+  const main = (S.dataset?.columns || []).filter((c) => !onlyNumeric || c.kind === "number").map((c) => c.name);
+  return [...new Set(main.concat(joinedColumns(false, onlyNumeric)))];
 }
 function renderJoins(f) {
   const list = S.form[f.key] || [];
