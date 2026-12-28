@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 
 ## [Unreleased]
 
+### Fixed
+- Forecast settings offer only numeric columns as values known in advance, including numeric columns from eligible joined files.
+
 ## [0.7.0] - 2026-12-28
 
 Try Candor in one click: built-in sample data, a prebuilt Docker image, and a README that shows what it is and how

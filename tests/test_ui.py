@@ -95,7 +95,12 @@ def test_sample_data_in_one_click(page):
 def test_all_options_forecast_form_and_registry_page(page, tmp_path):
     import pandas as pd
     csv = tmp_path / "sales.csv"
-    pd.DataFrame({"date": pd.date_range("2024-01-01", periods=120).astype(str), "sales": range(120)}).to_csv(csv, index=False)
+    pd.DataFrame({
+        "date": pd.date_range("2024-01-01", periods=120).astype(str),
+        "sales": range(120),
+        "city": "Hill Valley",
+        "promotion": 1,
+    }).to_csv(csv, index=False)
     page.set_input_files("#file", str(csv))
     page.wait_for_selector("#target")
     page.click("[data-mode=all]")
@@ -104,6 +109,11 @@ def test_all_options_forecast_form_and_registry_page(page, tmp_path):
     assert "date" in page.text_content("#side-panel")                    # date column picked automatically
     assert page.get_by_text("TimesFM 3 (Google)").count() >= 1
     assert page.get_by_text("Models and score").count() == 0              # PyCaret sections hidden
+    covariates = page.locator("[data-list='forecast.covariates']")
+    assert "promotion" in covariates.all_text_contents()
+    assert "city" not in covariates.all_text_contents()
+    assert "date" not in covariates.all_text_contents()
+    assert page.get_by_text("Only numeric columns can be used as values known in advance.").is_visible()
     page.goto(page.url.split("#")[0] + "#/registry")
     page.get_by_text("Nothing in use yet.").wait_for()
 
@@ -123,7 +133,7 @@ def test_join_editor_and_exclusive_pickers(page, tmp_path):
     import pandas as pd
     days = pd.date_range("2024-01-01", periods=120).astype(str)
     pd.DataFrame({"date": days, "shop": "A", "promo": 0, "sales": range(120)}).to_csv(tmp_path / "sales.csv", index=False)
-    pd.DataFrame({"date": days[::10], "oil": 70.0}).to_csv(tmp_path / "oil.csv", index=False)
+    pd.DataFrame({"date": days[::10], "oil": 70.0, "region": "West"}).to_csv(tmp_path / "oil.csv", index=False)
     page.set_input_files("#file", str(tmp_path / "sales.csv"))
     page.wait_for_selector("#target")
     page.click("[data-mode=all]")
@@ -141,6 +151,7 @@ def test_join_editor_and_exclusive_pickers(page, tmp_path):
     page.once("dialog", lambda d: d.accept())                                    # "Yes, I know them ahead"
     page.click("[data-join-kia='0']")
     cov.wait_for()
+    assert page.locator("[data-list='forecast.covariates'][data-col=region]").count() == 0
     cov.click()
     # promo picked as series disappears from covariates
     page.locator("[data-list='forecast.id_column'][data-col=promo]").click()

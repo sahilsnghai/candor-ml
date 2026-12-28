@@ -671,7 +671,8 @@ SECTIONS = [
              "help": "How the race is judged, on past periods of the training data."},
             {"key": "forecast.covariates", "type": "column_list", "label": "Columns known in advance", "default": [],
              "exclude": ["forecast.id_column", "forecast.time_column"],
-             "help": "Number columns you will also know for the future: planned price, promotion 0/1, holiday 0/1. "
+             "help": "Only numeric columns can be used as values known in advance. "
+                     "Examples include planned price, promotion 0/1, and holiday 0/1. "
                      "Used by TimesFM 3, Chronos-2, LightGBM and DeepAR. To forecast, you then add the future "
                      "rows with these filled in and the target empty."},
             {"key": "forecast.ensemble", "type": "bool", "label": "Allow a team of models", "default": True,
