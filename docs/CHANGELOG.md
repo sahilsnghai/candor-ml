@@ -7,6 +7,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 ### Docs
 - README: real screenshots of the UI (new run, forecast results, model race, charts) replace the placeholder image.
 
+### Fixed
+- The model race note said "'TT (Sec)' is training time", but the column is called "Time (s)".
+
 ## [0.6.0] - 2026-12-26
 
 The project is now **Candor** (package `candor-ml`): "AutoML that tells you the truth about your model". This
