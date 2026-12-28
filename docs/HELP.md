@@ -82,7 +82,7 @@ Read this once. Every later part uses these words.
 
 ### 3.1 Start
 
-On a Mac, first run `brew install libomp` once (a library LightGBM needs; get Homebrew from https://brew.sh).
+On a Mac, first run `brew install libomp` once (a library LightGBM needs; get Homebrew from https://brew.sh). On a minimal Linux (a server or a slim container), run `sudo apt install libgomp1` once for the same reason.
 
 ```bash
 git clone https://github.com/sahilsnghai/candor-ml.git && cd candor-ml   # get the code (once)
@@ -96,6 +96,8 @@ Open **http://localhost:8000** in your browser. Only this computer can open it. 
 ### 3.2 The new-run page (step by step mode)
 
 The page opens in **Step by step** mode. You can switch to **All options** at the top at any time. Nothing you chose is lost.
+
+**No data yet?** Under the box, **Try it with sample data** has three small made-up tables: customer churn (yes/no), house prices (a number) and daily shop sales (a forecast, only when forecasting is installed). One click loads it, fills in the column to predict and the 30-second "Quick test" settings, and opens the last step: press **Start training**.
 
 **Your data.** Drop a CSV file in the box. Rules for the file:
 - The first row is the header (column names).
@@ -797,16 +799,18 @@ compare: {models: [ridge, rf, et, lightgbm], sort_metric: RMSLE}
 - **Settings:** `examples/store_sales.yaml` (series = store + product family, 16 days, `onpromotion`, RMSLE), and `examples/store_sales_joined.yaml` (plus national holidays and oil prices joined from the other files in the zip).
 - **What to expect:** stores are closed on 25 December, so 4 days per series are filled automatically. Top Kaggle scores are about 0.38 RMSLE, but on a different 16 days.
 
-**Our results** (5 models: seasonal naive, ETS, LightGBM, Chronos-Bolt small, TimesFM 3; laptop CPU, 16 GB):
+**Our results** (laptop CPU, 16 GB). The default models are seasonal naive, ETS, LightGBM and Chronos-Bolt small;
+`examples/store_sales.yaml` adds **TimesFM 3**, which is opt-in and for **non-commercial use only** (Google's license):
 
 | Run | Test RMSLE (2017-07-31 to 08-15) | vs "repeat last week" | Time |
 |---|---|---|---|
-| `store_nbr + family`, `onpromotion` | **0.409** | 31% better | 8 min |
-| + national holidays (known in advance) + oil prices (past-only), joins | 0.410 | 31% better | 12 min |
+| Default models, `store_nbr + family`, `onpromotion` | **0.457** | about 23% better | 6 min |
+| + TimesFM 3 (non-commercial) | **0.409** | about 30% better | 8 min |
+| + TimesFM 3 + national holidays (known in advance) + oil prices (past-only), joins | 0.410 | about 30% better | 12 min |
 | Mistake: `store_nbr + onpromotion` as series | 0.96 | 2.4× **worse** | 35 min |
 | Mistake: "How often" = every hour | no score (all empty) | – | 20 min wasted |
 
-TimesFM 3 was the best single model every time (about three quarters of the winning team). Both mistakes are now caught before training.
+When it was in the race, TimesFM 3 was the best single model every time (about three quarters of the winning team). Both mistakes are now caught before training.
 
 **Try it in the UI, step by step:**
 1. Unzip the competition download into `data/raw/store-sales/`. Upload `train.csv` as your table.

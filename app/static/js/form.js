@@ -107,6 +107,7 @@ async function renderNew(prefill) {
     <div id="data-card"></div>
     <div id="setup-area"></div>`;
   try { S.datasets = await api("/api/datasets"); } catch { S.datasets = []; }
+  try { S.samples = (await api("/api/samples")).filter((x) => x.available); } catch { S.samples = []; }
   renderDataCard();
   if (prefill) await loadPrefill(prefill);
   else if (S.dataset) renderSetup();
@@ -127,6 +128,7 @@ function renderDataCard() {
       </div>
       ${S.datasets.length ? `<div class="ds-pick"><span class="muted small">or use an uploaded file:</span>
         <select id="ds-select"><option value="">– choose –</option>${options}</select></div>` : ""}
+      ${!d && S.samples.length ? samplesBlock() : ""}
     </div>`;
   const drop = $("#drop"), file = $("#file");
   drop.onclick = () => file.click();
@@ -136,6 +138,36 @@ function renderDataCard() {
   file.onchange = () => file.files[0] && upload(file.files[0]);
   const sel = $("#ds-select");
   if (sel) sel.onchange = () => sel.value && selectDataset(sel.value);
+  $("#data-card").querySelectorAll("[data-sample]").forEach((el) => (el.onclick = () => useSample(el.dataset.sample)));
+}
+
+// No file at hand? A built-in practice dataset, with the column to predict and a quick preset already filled in.
+function samplesBlock() {
+  return `<div class="samples" id="samples"><div class="small"><b>No data at hand? Try it with sample data:</b></div>
+    <div class="sample-list">${S.samples.map((x) => `
+      <button class="sample" data-sample="${esc(x.key)}"><b>${esc(x.label)}</b><span class="small muted">${esc(x.help)}</span></button>`).join("")}</div>
+    <div class="small muted">The column to predict, the quick settings and two charts are filled in for you: just press <b>Start training</b>.</div></div>`;
+}
+
+async function useSample(key) {
+  const box = $("#samples");
+  if (box) box.innerHTML = `<div class="big"><span class="spinner"></span> Loading the sample data…</div>`;
+  try {
+    const meta = await api(`/api/samples/${encodeURIComponent(key)}`, { method: "POST" });
+    S.datasets = await api("/api/datasets");
+    S.preset = "quick";
+    useDataset(meta);
+    const sm = meta.sample;
+    S.form["data.target"] = sm.target;
+    if (S.task !== sm.task) setTask(sm.task);
+    Object.assign(S.form, clone(sm.settings));
+    S.step = GUIDED_STEPS.length - 1;   // straight to "Review and start"
+    renderForm();
+    toast("Sample data loaded: press Start training");
+  } catch (e) {
+    renderDataCard();
+    $("#drop").insertAdjacentHTML("afterend", `<div class="callout bad">${esc(errText(e))}</div>`);
+  }
 }
 
 function datasetSummary(d) {

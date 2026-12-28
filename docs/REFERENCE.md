@@ -156,6 +156,7 @@ candor-ml/
 | **Python 3.11** (or `uv`, which installs it for you) | PyCaret 3.x does **not** install on Python 3.12 or newer | `python --version` |
 | **Git** | DVC needs a Git repo; versions your code | `git --version` |
 | **Mac only: `libomp`** | LightGBM / XGBoost need OpenMP, which macOS doesn't include. Install once with [Homebrew](https://brew.sh): `brew install libomp` | `brew list libomp` |
+| **Minimal Linux: `libgomp1`** | The same OpenMP library. Desktops usually have it; servers and slim containers may not: `sudo apt install libgomp1` (Debian/Ubuntu) | `ldconfig -p \| grep libgomp` |
 | ~2 GB free disk | PyCaret pulls in many libraries | |
 | A code editor (VS Code) | To edit `params.yaml` | |
 | Basic idea of a CSV / pandas | To understand your data | |
@@ -862,7 +863,9 @@ A full real-data config: [`examples/store_sales.yaml`](../examples/store_sales.y
 - **Wrong frequency:** a "How often" finer than the dates (e.g. hourly for daily data) is refused in the first step, with the right frequency named. If no model can be scored on the backtests, training stops with an explanation.
 - **Duplicate models:** `auto_ets` is the same model as `ets` in AutoGluon 1.6, so it is raced only once.
 
-**Store Sales results** (laptop CPU, 5 models, test = 2017-07-31 to 08-15): RMSLE **0.409** with `onpromotion` only, **0.410** with national holidays (known in advance) and oil prices (past-only) joined (no gain: the test days have no national holiday, and promotions already explain most changes); both 31% better than repeating last week, 8 and 12 minutes on a laptop CPU, TimesFM 3 the best single model. Step-by-step UI walkthrough, including forecasting Kaggle's real test days: [`docs/HELP.md`](HELP.md) section 12.5.
+**Store Sales results** (laptop CPU, test = 2017-07-31 to 08-15). With the **default models** (seasonal naive, ETS,
+LightGBM, Chronos-Bolt small): RMSLE **0.457**, about **23% better** than repeating last season (last week), 6 minutes.
+Adding **TimesFM 3** (opt-in, non-commercial license) as in `examples/store_sales.yaml`: RMSLE **0.409** with `onpromotion` only, **0.410** with national holidays (known in advance) and oil prices (past-only) joined (no gain: the test days have no national holiday, and promotions already explain most changes); both about 30% better than repeating last week, 8 and 12 minutes on a laptop CPU, TimesFM 3 the best single model. Step-by-step UI walkthrough, including forecasting Kaggle's real test days: [`docs/HELP.md`](HELP.md) section 12.5.
 
 ## 7. Examples
 
@@ -1130,6 +1133,7 @@ Note: plain `predict_model` uses the 50% cut-off. To use the saved one (and the 
 |---|---|
 | `pip install pycaret` fails, or `Failed to build pmdarima ... No module named 'numpy'` | You're on Python 3.12+ (no ready-made wheels). Use Python 3.11: `uv sync` (step 5.2) does this for you. |
 | Mac: `OSError: dlopen(... lib_lightgbm.dylib) Library not loaded: @rpath/libomp.dylib` | `brew install libomp` (install Homebrew from brew.sh first if needed), then run again |
+| Linux: `OSError: libgomp.so.1: cannot open shared object file` | `sudo apt install libgomp1` (Debian/Ubuntu), then run again |
 | UI: page loads but nothing works / `Address already in use` | Another server is on that port: use `--port 8001` |
 | UI: run stuck on "queued" | Another run is training (one at a time). Wait, or stop it. |
 | `ERROR: failed to initiate DVC - '.dvc' exists` | Harmless: DVC is already set up in this folder. Skip `dvc init`. |

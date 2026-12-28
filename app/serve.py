@@ -82,11 +82,16 @@ def main(argv=None) -> str:
     warning = ""
     if not is_local(args.host) and not login_enabled(cfg):
         if not (args.insecure or cfg["insecure_network"]):
+            # in a container the server must listen on 0.0.0.0; whether that reaches the network depends on how the
+            # port is published, which only the docker command shows, so the user opts in there
+            docker = ("\nIn Docker, for this computer only:  docker run --rm -p 127.0.0.1:8000:8000 "
+                      "-e AUTOML_INSECURE_NETWORK=true -v candor-data:/app/storage ghcr.io/sahilsnghai/candor-ml:latest"
+                      if Path("/.dockerenv").exists() else "")
             raise SystemExit(
                 f"Refusing to start on {args.host}: login is off, so anyone on the network would be an admin.\n"
                 "Either switch login on (python scripts/users.py add NAME --role admin, or api_token in "
                 "configuration.json),\nor use 127.0.0.1 (this computer only), or add --insecure if you fully "
-                "trust this network.")
+                f"trust this network.{docker}")
         warning = WARNING.format(host=args.host, port=port)
         print(warning, file=sys.stderr, flush=True)
     import os

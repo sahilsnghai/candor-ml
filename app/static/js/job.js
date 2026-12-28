@@ -172,7 +172,8 @@ const PLOT_HELP = [
 ];
 const plotHelp = (name) => (PLOT_HELP.find(([re]) => re.test(name)) || [null, ""])[1];
 
-function scoreExplain(task, key, v, posLabel) {
+// beatsSeason: the forecast beat "repeat the last season" on the exam itself (the verdict's comparison)
+function scoreExplain(task, key, v, posLabel, beatsSeason = false) {
   if (v == null) return "";
   const P = (x) => pct(x, 0);
   const map = {
@@ -186,7 +187,12 @@ function scoreExplain(task, key, v, posLabel) {
     rmse: `Typical miss, counting big misses more: ${fmt(v)}.`,
     r2: `Explains ${P(Math.max(v, 0))} of the ups and downs.`,
     mape: `Off by about ${P(v)} of the true value on average.`,
-    mase: v < 1 ? `On average per series, ${P(1 - v)} smaller misses than “repeat the value from one season earlier” made in that series' own history.` : `Not better than repeating the value from one season earlier did in the history (1.0).`,
+    // MASE divides by a ONE-step seasonal guess inside the history, an easier bar than forecasting many steps ahead:
+    // above 1 can go with beating "repeat the last season" on the exam, so say which comparison is the fair one
+    mase: v < 1 ? `On average per series, ${P(1 - v)} smaller misses than “repeat the value from one season earlier” made in that series' own history.`
+      : beatsSeason ? "Above 1 = bigger misses than a one-step-ahead seasonal guess inside the history. For the forecast over several steps, the comparison above is the fair one."
+      : "Not better than repeating the value from one season earlier did in the history (1.0).",
+    rmsle: "Miss on a log scale: being 10% off counts about the same for small and big values (0 = perfect).",
     coverage: `${P(v)} of the real values fell inside the 80% range (close to 80% = honest range).`,
   };
   return map[key] || "";
@@ -231,7 +237,7 @@ async function renderResults(job) {
       <div class="label">${esc(k === "f1" && !binary ? "f1 (weighted)" : k === "f1_macro" ? "macro f1" : k)}${k === mainKey ? " · chosen score" : ""}</div>
       <div class="value">${k === "mape" ? pct(v, 1) : fmt(v)}</div>
       ${ci[k] ? `<div class="small muted" title="95% confidence range: the exam re-scored many times on random re-samples of ${esc(sm.test_ci_method || "single rows")}">likely ${fmt(ci[k][0])} – ${fmt(ci[k][1])}${sm.exam_small ? " · <b>exam too small to trust</b>" : ""}</div>` : ""}
-      <div class="explain">${esc(scoreExplain(task, k, v, posLabel))}</div>
+      <div class="explain">${esc(scoreExplain(task, k, v, posLabel, task === "forecast" && sm.baseline_mae != null && ts.mae < sm.baseline_mae))}</div>
     </div>`).join("");
 
   const dc = sm.data_checks || {};

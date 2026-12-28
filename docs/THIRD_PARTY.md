@@ -20,6 +20,12 @@ package itself (the code) is Apache-2.0, and TimesFM weights up to version 2.5 a
 
 Every other model and library below allows commercial use.
 
+## Sample data shipped with Candor
+
+`app/samples/churn.csv`, `house.csv` and `sales.csv` (the "Try it with sample data" buttons) are **synthetic**: made up by
+`scripts/make_sample_data.py` with a fixed random seed, not taken from any real person or company. They are part of
+Candor and under its Apache-2.0 license.
+
 ## Pretrained forecasting models (downloaded on first use, never shipped)
 
 | Model id in Candor | Hugging Face repo | License |

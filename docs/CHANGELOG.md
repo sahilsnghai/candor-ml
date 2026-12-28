@@ -4,10 +4,40 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-28
+
+Try Candor in one click: built-in sample data, a prebuilt Docker image, and a README that shows what it is and how
+to run it on the first screen.
+
 ### Docs
-- README: real screenshots of the UI (new run, forecast results, model race, charts) replace the placeholder image.
+- README: a 21-second demo GIF (with an MP4) at the top, and real screenshots of the UI (results, new run, model race,
+  charts) replace the placeholder image.
+
+### Added
+- **Try it with sample data**: on the empty new-run page, one click loads a small built-in table (customer churn,
+  house prices, or daily shop sales when forecasting is installed), fills in the column to predict and the Quick test
+  preset (plus two charts), and opens "Review and start". API: `GET /api/samples`, `POST /api/samples/{key}` (not for viewers).
+  `scripts/make_sample_data.py` also makes `sales.csv`.
+- **Prebuilt Docker images** on every version tag: `ghcr.io/sahilsnghai/candor-ml:<version>` and `:latest`
+  (classification and regression), `:latest-timeseries` with forecasting, for Intel/AMD and ARM. `docker-compose.yml`
+  uses the published image (`build:` is still there, commented out).
+
+### Changed
+- README: what Candor is and how to try it (Docker one-liner, uv, sample data) on the first screen, plus an FAQ.
+- In Docker, the start-up refusal (no login, no opt-in) prints the exact safe `docker run` command, and the UI's
+  login-off banner is an amber note saying it's safe when the port is published on 127.0.0.1 (still red outside
+  Docker). `/api/health` has a new `container` field.
+- Quick start docs: a minimal Linux needs `libgomp1` (the Linux version of the Mac `libomp` step). Found by following
+  the README on a clean Debian container.
+
+- Store Sales numbers now say which models made them: the default models are about 23% better than repeating last
+  week (RMSLE 0.457); about 30% (RMSLE 0.409) needs TimesFM 3, which is opt-in and non-commercial (README, HELP 12.5,
+  REFERENCE, `examples/store_sales.yaml`).
 
 ### Fixed
+- A forecast's MASE card said "Not better than repeating the value from one season earlier" even when the verdict
+  said the forecast beat "repeat the last season". MASE compares with a one-step guess inside the history; the card
+  now says so and points to the verdict's comparison as the fair one. The RMSLE card has a one-line explanation.
 - The model race note said "'TT (Sec)' is training time", but the column is called "Time (s)".
 
 ## [0.6.0] - 2026-12-26

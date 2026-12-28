@@ -21,7 +21,8 @@ forecast:
   covariates: [onpromotion]           # number of items on promotion: known in advance
   aggregate: sum
   metric: RMSLE                       # the competition's score
-  models: [seasonal_naive, ets, lightgbm, chronos_bolt_small, timesfm3]   # the published 5-model setup
+  models: [seasonal_naive, ets, lightgbm, chronos_bolt_small, timesfm3]   # RMSLE 0.409, about 30% better than last week
+  # without timesfm3 (the default models): RMSLE 0.457, about 23% better
   # timesfm3: non-commercial use only (Google's license for its weights); remove it for paid or production work
   backtest_windows: 2
   ensemble: true                      # about 8 minutes on a laptop CPU (docs/REFERENCE.md "Store Sales results")

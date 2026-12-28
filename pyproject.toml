@@ -1,6 +1,6 @@
 [project]
 name = "candor-ml"
-version = "0.6.0"
+version = "0.7.0"
 description = "AutoML that tells you the truth about your model"
 readme = "README.md"
 license = {text = "Apache-2.0"}

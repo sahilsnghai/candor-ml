@@ -1,12 +1,14 @@
-# docker compose up --build     then open http://127.0.0.1:8000
-# Forecasting models too:       EXTRAS=timeseries docker compose up --build
+# docker compose up             then open http://127.0.0.1:8000   (uses the published image)
+# Forecasting models too:       CANDOR_TAG=latest-timeseries docker compose up
+# Your own build of this folder: uncomment "build:" below, then  docker compose up --build
+#                                (forecasting: EXTRAS=timeseries docker compose up --build)
 services:
   candor:
-    build:
-      context: .
-      args:
-        EXTRAS: ${EXTRAS:-}
-    image: candor:latest
+    image: ghcr.io/sahilsnghai/candor-ml:${CANDOR_TAG:-latest}
+    # build:
+    #   context: .
+    #   args:
+    #     EXTRAS: ${EXTRAS:-}
     ports:
       # only this computer can connect. Don't change it to 8000:8000 (open to the network) without switching login on.
       - "127.0.0.1:8000:8000"

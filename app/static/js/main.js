@@ -27,8 +27,10 @@ async function route() {
     const health = await api("/api/health");
     if (health.insecure_network) {
       const b = document.createElement("div");
-      b.className = "callout bad insecure-banner";
-      b.innerHTML = "<b>Not protected:</b> login is off and this server accepts other computers on the network, so anyone who can reach it can read all data and change everything. Switch login on (docs/REFERENCE.md, section 14.8). In Docker with the port published on 127.0.0.1 only, just this computer can reach it.";
+      b.className = `callout ${health.container ? "warn" : "bad"} insecure-banner`;
+      b.innerHTML = health.container
+        ? "<b>Login is off.</b> That's fine when the port is published on 127.0.0.1 (as in the README's docker command): only this computer can open Candor. If you published it to the network, anyone who can reach it can read all data and change everything: switch login on (docs/REFERENCE.md, section 14.8)."
+        : "<b>Not protected:</b> login is off and this server accepts other computers on the network, so anyone who can reach it can read all data and change everything. Switch login on (docs/REFERENCE.md, section 14.8).";
       document.body.insertBefore(b, document.body.children[1] || null);
     }
   } catch { /* older server */ }
