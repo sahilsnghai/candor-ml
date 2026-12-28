@@ -760,7 +760,7 @@ GOALS = {
 RESULT_HELP = {
     "test_scores": "Scores on the locked-away exam data the model never saw. These are the honest numbers to report.",
     "cv_scores": "Average score during training (cross-validation). Used to pick the winner; usually a bit higher than the exam.",
-    "leaderboard": "Every model that competed, best first. 'TT (Sec)' is training time - a fast model with nearly the same score can be the smarter pick.",
+    "leaderboard": "Every model that competed, best first. 'Time (s)' is training time - a fast model with nearly the same score can be the smarter pick.",
     "baseline": "Compare with the 'Dummy' model: if your winner isn't clearly better, the data may not contain a usable signal.",
     "confidence_range": "The range under each score is a 95% confidence range: with a different set of exam rows "
                         "the score would likely land anywhere in it. Two runs whose ranges overlap a lot may "
