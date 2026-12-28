@@ -315,3 +315,38 @@ def test_health_responsive_during_file_prediction(make_client, monkeypatch, tmp_
         t.join()
     assert answer["r"].status_code == 200 and answer["r"].json()["rows"] == 1, answer["r"].text
     assert waited < 0.5, f"/api/health waited {waited:.2f} s for the prediction"
+
+
+def test_sample_datasets_load_with_their_settings(make_client):
+    c = make_client()
+    samples = {s["key"]: s for s in c.get("/api/samples").json()}
+    assert {"churn", "house", "sales"} <= set(samples)
+    for key in ("churn", "house"):
+        meta = c.post(f"/api/samples/{key}").json()
+        assert meta["sample"]["target"] in [col["name"] for col in meta["columns"]]
+        assert c.get(f"/api/datasets/{meta['dataset_id']}").status_code == 200        # a normal dataset now
+    assert c.post("/api/samples/nope").status_code == 404
+    if samples["sales"]["available"]:
+        s = c.post("/api/samples/sales").json()["sample"]
+        assert s["task"] == "forecast" and s["settings"]["forecast.time_column"] == "date"
+
+
+def test_sample_files_are_small_and_valid_for_their_task():
+    from app.main import SAMPLES, SAMPLES_DIR
+    total = 0
+    for s in SAMPLES.values():
+        df = pd.read_csv(SAMPLES_DIR / s["file"])
+        total += (SAMPLES_DIR / s["file"]).stat().st_size
+        assert s["target"] in df.columns and len(df) >= 500
+        for key, value in s["settings"].items():
+            cols = value if isinstance(value, list) else [value]
+            if key.endswith(("time_column", "id_column", "covariates")):
+                assert set(cols) <= set(df.columns), key
+    assert total < 1_000_000                                                           # ships in the repo and image
+
+
+def test_viewers_cannot_load_samples(make_client, tmp_path):
+    from app.users import Users
+    tok = Users(tmp_path / "storage/users.json").add("vic", "viewer")
+    c = make_client()
+    assert c.post("/api/samples/churn", headers={"X-API-Key": tok}).status_code == 403

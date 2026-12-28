@@ -82,6 +82,16 @@ def test_guided_run_from_upload_to_results(page, tmp_path):
     assert page.locator("#reproduce").count() == 1 and page.locator("#promote").count() == 1
 
 
+def test_sample_data_in_one_click(page):
+    """A first-time visitor with no file: click a sample, press Start, get a result."""
+    page.click("[data-sample=churn]")
+    page.get_by_text("Everything else uses safe defaults").wait_for()     # straight to "Review and start"
+    assert "churn" in page.text_content("#side-panel")
+    page.click("#start")
+    page.wait_for_selector(".verdict", timeout=120000)
+    assert "right" in page.text_content(".verdict")
+
+
 def test_all_options_forecast_form_and_registry_page(page, tmp_path):
     import pandas as pd
     csv = tmp_path / "sales.csv"

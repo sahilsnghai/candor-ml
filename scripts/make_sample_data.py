@@ -8,6 +8,7 @@ Files created:
   fraud.csv   - binary classification, VERY imbalanced (about 3% fraud)
   house.csv   - regression (predict price), categorical + numeric, outliers
   flowers.csv - multi-class classification (3 classes), all numeric
+  sales.csv   - forecasting: daily sales of 3 shops for a year (weekly pattern, trend, promotions)
   data.csv    - copy of churn.csv (the default in params.yaml)
 """
 import shutil
@@ -95,7 +96,19 @@ flowers = iris.frame.rename(columns=lambda c: c.replace(" (cm)", "").replace(" "
 flowers["species"] = flowers.pop("target").map(dict(enumerate(iris.target_names)))
 flowers.to_csv(out / "flowers.csv", index=False)
 
+# ---------------------------------------------------------------- sales (forecast)
+days = pd.date_range("2024-01-01", periods=365, freq="D")
+parts = []
+for shop, size in [("north", 120), ("centre", 200), ("south", 80)]:
+    weekly = 1 + 0.35 * np.isin(days.dayofweek, [5, 6])        # busier weekends
+    trend = 1 + 0.4 * np.arange(len(days)) / len(days)          # slow growth over the year
+    promo = (rng.random(len(days)) < 0.1).astype(int)           # about 1 day in 10 has a promotion
+    sales = size * weekly * trend * (1 + 0.5 * promo) * rng.normal(1, 0.08, len(days))
+    parts.append(pd.DataFrame({"date": days.strftime("%Y-%m-%d"), "shop": shop,
+                               "onpromotion": promo, "sales": sales.round(0)}))
+pd.concat(parts).to_csv(out / "sales.csv", index=False)
+
 shutil.copy(out / "churn.csv", out / "data.csv")
-for f in ["churn", "fraud", "house", "flowers"]:
+for f in ["churn", "fraud", "house", "flowers", "sales"]:
     print(f"data/raw/{f}.csv  ->  {pd.read_csv(out / f'{f}.csv').shape}")
 print("data/raw/data.csv  ->  copy of churn.csv")

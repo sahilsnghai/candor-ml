@@ -7,6 +7,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 ### Docs
 - README: real screenshots of the UI (new run, forecast results, model race, charts) replace the placeholder image.
 
+### Added
+- **Try it with sample data**: on the empty new-run page, one click loads a small built-in table (customer churn,
+  house prices, or daily shop sales when forecasting is installed), fills in the column to predict and the Quick test
+  preset, and opens "Review and start". API: `GET /api/samples`, `POST /api/samples/{key}` (not for viewers).
+  `scripts/make_sample_data.py` also makes `sales.csv`.
+
 ### Fixed
 - The model race note said "'TT (Sec)' is training time", but the column is called "Time (s)".
 

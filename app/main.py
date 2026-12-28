@@ -13,6 +13,7 @@ Settings: configuration.json (or the file named by AUTOML_CONFIG), then AUTOML_<
 variables. Every key is listed in configuration.example.json and src/settings.py.
 """
 import copy
+import importlib.util
 import json
 import os
 import re
@@ -92,6 +93,7 @@ OPEN_PATHS = ("/api/health", "/api/auth", "/api/logout")
 COOKIE = "automl_token"
 # viewers are read-only, but may predict (it changes nothing)
 # (feedback: a viewer may send outcomes with the model's feedback key; the route checks it)
+# (POST /api/samples/<key> adds a dataset, like an upload: not for viewers, but any editor may)
 VIEWER_POST_OK = re.compile(r"^/api/(jobs/[^/]+/predict(-rows)?|models/[^/]+/(predict-rows|feedback))$")
 ADMIN_ONLY = re.compile(r"^/api/(storage/|users)")
 OWNED = re.compile(r"^/api/(jobs|datasets)/([^/]+)")
@@ -356,6 +358,55 @@ async def upload_dataset(request: Request, file: UploadFile = File(..., descript
         shutil.rmtree(folder, ignore_errors=True)
         raise HTTPException(400, f"could not use this file: {str(e).splitlines()[0][:200]}") from None
     return meta
+
+
+# Built-in practice data (made by scripts/make_sample_data.py) so a first-time user can try a run with one click.
+# "settings" are form keys the UI fills in; "needs" is a module that must be installed (forecasting is optional).
+SAMPLES_DIR = Path(__file__).parent / "samples"
+SAMPLES = {
+    "churn": {"file": "churn.csv", "label": "Customer churn", "task": "classification", "target": "churn",
+              "help": "Will a customer leave? A yes/no question (classification).", "settings": {}},
+    "house": {"file": "house.csv", "label": "House prices", "task": "regression", "target": "price_lakh",
+              "help": "What will a house sell for? A number (regression).", "settings": {}},
+    "sales": {"file": "sales.csv", "label": "Daily shop sales", "task": "forecast", "target": "sales",
+              "help": "How much will 3 shops sell in the next 14 days? (forecasting)",
+              "settings": {"forecast.time_column": "date", "forecast.id_column": "shop", "forecast.horizon": 14,
+                           "forecast.covariates": ["onpromotion"]},
+              "needs": "autogluon.timeseries"},
+}
+
+
+def sample_available(s: dict) -> bool:
+    if not s.get("needs"):
+        return True
+    try:
+        return importlib.util.find_spec(s["needs"]) is not None
+    except ModuleNotFoundError:   # the parent package (autogluon) isn't installed
+        return False
+
+
+@app.get("/api/samples", tags=["datasets"], summary="Built-in practice datasets")
+def list_samples():
+    return [{"key": k, "label": s["label"], "help": s["help"], "task": s["task"], "available": sample_available(s)}
+            for k, s in SAMPLES.items()]
+
+
+@app.post("/api/samples/{key}", tags=["datasets"], summary="Copy a practice dataset into your datasets")
+def use_sample(key: str, request: Request):
+    """Same result as uploading the file yourself, plus `sample`: the target, task and settings to fill in."""
+    s = SAMPLES.get(key)
+    if not s:
+        raise HTTPException(404, f"no practice dataset called '{key}'. Choose one of: {', '.join(SAMPLES)}")
+    if not sample_available(s):
+        raise HTTPException(400, "this practice dataset needs forecasting, which isn't installed here. "
+                                 "Install it with: uv sync --extra timeseries --inexact")
+    folder = DATASETS / new_id("ds")
+    folder.mkdir(parents=True)
+    path = folder / "data.csv"
+    shutil.copy(SAMPLES_DIR / s["file"], path)
+    meta = dataset_from_file(path, s["file"], path.stat().st_size, user_of(request)["name"])
+    write_json(folder / "meta.json", meta)
+    return {**meta, "sample": {"key": key, "task": s["task"], "target": s["target"], "settings": s["settings"]}}
 
 
 @app.get("/api/datasets", tags=["datasets"], summary="List uploaded datasets")

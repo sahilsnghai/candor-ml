@@ -97,6 +97,8 @@ Open **http://localhost:8000** in your browser. Only this computer can open it. 
 
 The page opens in **Step by step** mode. You can switch to **All options** at the top at any time. Nothing you chose is lost.
 
+**No data yet?** Under the box, **Try it with sample data** has three small made-up tables: customer churn (yes/no), house prices (a number) and daily shop sales (a forecast, only when forecasting is installed). One click loads it, fills in the column to predict and the 30-second "Quick test" settings, and opens the last step: press **Start training**.
+
 **Your data.** Drop a CSV file in the box. Rules for the file:
 - The first row is the header (column names).
 - One row per example.
