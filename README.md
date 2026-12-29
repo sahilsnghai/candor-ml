@@ -54,6 +54,8 @@ house prices, or daily shop sales with forecasting installed) and press **Start 
 about 30 seconds. With your own data: drop in a CSV and follow the steps. Every option has a plain-English
 explanation, and **Help** in the top bar is a full beginner's guide.
 
+Something doesn't work? `uv run python scripts/doctor.py` checks the set-up and says what to fix.
+
 Prefer the command line? One settings file, one command:
 
 ```bash
