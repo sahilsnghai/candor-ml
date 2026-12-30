@@ -125,6 +125,7 @@ candor-ml/
 ├── storage/                 ← created by the API: uploaded datasets + one folder per run
 ├── scripts/
 │   ├── make_sample_data.py  ← creates 4 practice datasets
+│   ├── doctor.py            ← checks the set-up and says what to fix
 │   ├── cleanup_storage.py   ← remove old UI runs: --days 30 [--dry-run]
 │   └── users.py             ← add / list / remove accounts
 ├── tests/                   ← pytest: fast unit tests, end-to-end runs, Kaggle score floors
