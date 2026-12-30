@@ -6,7 +6,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Dates are YYYY-MM-DD.
 
 ### Added
 - `scripts/doctor.py`: checks the Python version, installed libraries and extras, downloaded forecasting models and
-  `configuration.json`, one line each, and says how to fix what is missing. Exit code 0 when all are OK, 1 otherwise.
+  `configuration.json`, one line each, and says how to fix what is wrong. Exit code 1 when something has to be fixed;
+  a missing optional extra is only mentioned.
 
 ### Fixed
 - Forecast settings offer only numeric columns as values known in advance, including numeric columns from eligible joined files.

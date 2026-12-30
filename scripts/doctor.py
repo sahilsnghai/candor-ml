@@ -4,9 +4,12 @@ extras, the downloaded forecasting models and configuration.json. It changes not
 
     uv run python scripts/doctor.py
 
-Prints one line per check. Exit code: 0 when all are OK, 1 otherwise.
+Prints one line per check: OK, FIX (something is wrong) or INFO (an optional part is not installed).
+Exit code: 1 when there is a FIX line, 0 otherwise.
 """
+import importlib.metadata
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -37,17 +40,33 @@ def check_python():
     return True, have
 
 
+def installed_version(package: str):
+    try:
+        return importlib.metadata.version(package)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def pinned_versions() -> dict:
+    """The packages with an exact version in pyproject.toml. Not read with tomllib: Python 3.10 and older lack it."""
+    return dict(re.findall(r'"([\w.-]+)==([\w.]+)"', (ROOT / "pyproject.toml").read_text(encoding="utf-8")))
+
+
 def check_libraries():
-    missing = [m for m in ("pycaret", "sklearn", "pandas", "yaml", "fastapi") if not installed(m)]
-    if missing:
-        return False, f"not installed: {', '.join(missing)}. {SYNC}"
-    return True, "installed"
+    pins = pinned_versions()
+    have = {package: installed_version(package) for package in pins}
+    missing = [p for p in pins if have[p] is None] + [m for m in ("yaml", "fastapi") if not installed(m)]
+    wrong = [f"{p} is {have[p]} but must be {pins[p]}" for p in pins if have[p] not in (None, pins[p])]
+    problems = ([f"not installed: {', '.join(missing)}"] if missing else []) + wrong
+    if problems:
+        return False, f"{'; '.join(problems)}. {SYNC}"
+    return True, "installed, with the pinned versions"
 
 
 def check_extra(extra: str):
     if all(installed(m) for m in EXTRAS[extra][1]):
         return True, "installed"
-    return False, f"not installed (optional). To add it, run: uv sync --extra {extra} --inexact"
+    return None, f"not installed (optional). To add it, run: uv sync --extra {extra} --inexact"
 
 
 def check_configuration():
@@ -62,11 +81,13 @@ def check_configuration():
 
 def check_models():
     """The pretrained models that params.yaml uses: the ones scripts/download_models.py gets by default."""
+    if not check_extra("timeseries")[0]:
+        return None, "not checked, because forecasting is not installed"
     try:
         import yaml
         from forecasting import WEIGHTS, apply_model_cache_dir, hf_cached
-    except ImportError as e:
-        return False, f"can't be checked, because {e.name} is not installed. {SYNC}"
+    except Exception as e:   # a broken install can raise anything, e.g. ValueError: numpy.dtype size changed
+        return False, f"can't be checked, because the libraries don't load ({type(e).__name__}: {e}). {SYNC}"
     apply_model_cache_dir()   # model_cache_dir in configuration.json, as the server uses
     try:
         params = yaml.safe_load((ROOT / "params.yaml").read_text()) or {}
@@ -75,8 +96,7 @@ def check_models():
     wanted = [m for m in (params.get("forecast") or {}).get("models") or [] if m in WEIGHTS]
     missing = [m for m in wanted if not hf_cached(WEIGHTS[m])]
     if missing:
-        first = "" if check_extra("timeseries")[0] else "install forecasting first, then "
-        return False, (f"not downloaded yet: {', '.join(missing)}. To download, {first}"
+        return False, (f"not downloaded yet: {', '.join(missing)}. To download, "
                        "run: uv run python scripts/download_models.py")
     return True, f"downloaded: {', '.join(wanted)}" if wanted else "params.yaml uses none that need a download"
 
@@ -85,12 +105,13 @@ def main() -> int:
     checks = [("Python", check_python), ("Libraries", check_libraries)]
     checks += [(name, lambda extra=extra: check_extra(extra)) for extra, (name, _) in EXTRAS.items()]
     checks += [("Forecasting models", check_models), ("Settings", check_configuration)]
-    all_ok = True
+    failed = False
     for name, check in checks:
-        ok, message = check()
-        all_ok = all_ok and ok
-        print(f"{'OK ' if ok else 'FIX'}  {name}: {' '.join(message.split())}")
-    return 0 if all_ok else 1
+        ok, message = check()   # True: OK, False: FIX, None: INFO
+        failed = failed or ok is False
+        label = {True: "OK", False: "FIX", None: "INFO"}[ok]
+        print(f"{label:<4} {name}: {' '.join(message.split())}")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
